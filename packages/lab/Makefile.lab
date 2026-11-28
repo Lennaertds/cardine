@@ -1,0 +1,40 @@
+# cardine-lab - user-facing make targets (installed by install-lab.sh when the
+# project has no Makefile; copy packages/lab/Makefile.lab to adopt it).
+# English per ADR 0018. Every target delegates to the cardine-lab CLI, so it
+# resolves the package's own scripts wherever the package is installed.
+SHELL := /bin/bash
+
+CARDIINE_LAB_DEFAULT := $(shell command -v cardine-lab 2>/dev/null || echo)
+CARDIINE_LAB ?= $(CARDIINE_LAB_DEFAULT)
+
+.PHONY: help install status doctor which-model check
+
+help:
+	@echo 'cardine-lab targets (delegate to the cardine-lab CLI):'
+	@echo '  make install       set up / repair the lab for this project'
+	@echo '  make status        environment status (DSH, Jarvis, profiles, API key)'
+	@echo '  make doctor        full diagnostic: sandbox, models, speed, tests'
+	@echo '  make which-model   rank + ping configured models, recommend one'
+	@echo '  make check         full lab check (same as: make doctor)'
+
+ifndef CARDIINE_LAB
+$(error cardine-lab is not on PATH -- install it first: npm i -g @lennaertds/cardine-lab)
+endif
+
+install:
+	@$(CARDIINE_LAB) install
+
+status:
+	@$(CARDIINE_LAB) status
+
+doctor:
+	@$(CARDIINE_LAB) doctor
+
+which-model:
+	@$(CARDIINE_LAB) which-model
+
+check:
+	@$(CARDIINE_LAB) doctor
+
+requirements:
+	@$(CARDIINE_LAB) requirements

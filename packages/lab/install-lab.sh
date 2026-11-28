@@ -51,6 +51,16 @@ green()  { tput setaf 2 2>/dev/null || true; echo "$*"; tput sgr0 2>/dev/null ||
 red()    { tput setaf 1 2>/dev/null || true; echo "$*" >&2; tput sgr0 2>/dev/null || true; }
 yellow() { tput setaf 3 2>/dev/null || true; echo "$*"; tput sgr0 2>/dev/null || true; }
 
+# Pre-flight: ordered environment requirements with a clear fix per failure.
+# Runs first so a missing foundation (npm, build toolchain) is fixed before the
+# steps that depend on it. Non-zero here stops the install with recommendations.
+echo ""
+echo "=== Pre-flight: requirements ==="
+if ! bash "${LAB_DIR}/requirements.sh" "${@:-}"; then
+    red "  ✗ some requirements could not be fixed — see the 'run:' commands above, fix, then re-run."
+    exit 1
+fi
+
 # Detect whether we can use sudo (on a real Arch machine).
 SUDO=""
 if command -v sudo &>/dev/null; then
@@ -706,6 +716,20 @@ console.log("  ✓ agent server \"" + key + "\" configured in " + filePath);
 '
 
 INSTALL_PROFILE="$PROFILE_NAME" node -e "$NODE_SCRIPT" "$ZED_SETTINGS"
+
+###############################################################################
+# 8. Makefile helpers - `make which-model/doctor/status/install` for the project
+###############################################################################
+echo ""
+echo "=== Makefile helpers ==="
+
+MAKEFILE_TARGET="${REPO_ROOT}/Makefile"
+if [ -f "$MAKEFILE_TARGET" ]; then
+    yellow "  ~ ${MAKEFILE_TARGET} exists - leaving it alone. To get 'make which-model' adopt ${LAB_DIR}/Makefile.lab as your Makefile."
+else
+    cp "${LAB_DIR}/Makefile.lab" "$MAKEFILE_TARGET"
+    green "  ✓ created ${MAKEFILE_TARGET} from cardine-lab (try: make which-model, make doctor)"
+fi
 
 ###############################################################################
 # Done

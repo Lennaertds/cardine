@@ -28,6 +28,7 @@ Usage: cardine-lab <command> [options]
   doctor [opts]       full diagnostic: binaries, sandbox, model reachability,
                       speed timing, and tests. Options: --quick (skip tests)
   speed [opts]        alias for doctor. Options: --quick --log <path>
+  requirements       pre-flight: check every env requirement, with a fix per error (--dry-run to audit)
   which-model         rank and ping configured models, then recommend one
   version             version of this package
   -h, --help          this help
@@ -60,6 +61,10 @@ case "${1:-}" in
     ;;
   which-model)
     exec bash "${LAB_DIR}/cardine-which-model.sh"
+    ;;
+  requirements|diagnose)
+    shift 2>/dev/null || true
+    exec bash "${LAB_DIR}/requirements.sh" "$@"
     ;;
   version)
     node -p "require('${LAB_DIR}/package.json').version"

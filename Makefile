@@ -351,6 +351,8 @@ doctor: ## full diagnostic: binaries, sandbox, model reachability, speed, and te
 
 which-model: ## which model to use: rank + ping configured models and recommend one
 	@bash packages/lab/cardine-which-model.sh
+requirements: ## pre-flight: every env requirement + the fix per error (packages/lab/requirements.sh)
+	@bash packages/lab/requirements.sh
 
 index: ## build the Jarvis code index for this repo (run outside the sandbox)
 	@command -v jarvis >/dev/null || { echo "jarvis not found on PATH" >&2; exit 1; }
