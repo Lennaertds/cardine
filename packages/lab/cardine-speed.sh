@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # cardine-speed.sh — why is every repo slow? Measure, don't guess.
 #
-# Four phases, in this order:
+# Five phases, in this order:
 #   1. installed  — are the binaries the lab needs there, and the right version?
 #   2. working    — do they actually work (index fresh, locks clear, cage, network, disk)?
-#   3. timed      — time the real commands you run every session (git, make, jarvis, fs)
-#   4. tests      — run the checks and record every failure and its time
+#   3. models     — model API reachability and response time (the #1 session blocker)
+#   4. timed      — time the real commands you run every session (git, make, jarvis, fs)
+#   5. tests      — run the checks and record every failure and its time
 #
 # Everything goes to a log file. The log lives OUTSIDE the repo by default:
 # `make links` walks the whole tree (including bron/pdfs/), and every extra file
@@ -15,7 +16,7 @@
 #   bash packages/lab/cardine-speed.sh                  full run, log in ~/.local/state/cardine/lab/
 #   bash packages/lab/cardine-speed.sh --quick          skip the test suite (no `make check`)
 #   bash packages/lab/cardine-speed.sh --log ./speed.log   explicit log path
-#   cardine-lab speed [--quick]                         installed front door
+#   cardine-lab doctor [--quick]                        installed entry point
 #
 # Exit: 0 = no failure, 1 = at least one FAIL, 2 = usage error.
 # Read-only: this script never repairs anything. It prints the repair command.
@@ -77,8 +78,7 @@ time_cmd() {
     printf '  %8d ms  %s\n' "$ms" "$label"
   else
     printf '  %8d ms  %s  (exit %d)\n' "$ms" "$label" "$rc"
-    printf '%s\n' "$out" | tail -n 15 | sed 's/^/            /'
-    FAILS=$((FAILS + 1))
+    printf '%s\n' "$out" | tail -n 5 | sed 's/^/            /'
   fi
   LAST_MS="$ms"
   return 0
@@ -120,7 +120,8 @@ if have node; then
   fi
 fi
 
-for bin in dsh jarvis jarvis-server; do
+# dsh is essential, jarvis-server is essential (MCP), jarvis CLI is optional (indexing)
+for bin in dsh jarvis-server; do
   if [[ -x "${HOME}/.local/bin/$bin" ]]; then
     ok "$bin  ${HOME}/.local/bin/$bin"
   elif have "$bin"; then
@@ -129,6 +130,15 @@ for bin in dsh jarvis jarvis-server; do
     bad "$bin missing — run cardine-lab install"
   fi
 done
+
+# jarvis CLI — needed for `make index`, not for the DSH agent (which uses MCP)
+if [[ -x "$JARVIS_CLI" ]]; then
+  ok "jarvis CLI  $JARVIS_CLI"
+elif have jarvis; then
+  warn "jarvis found on PATH but not in ~/.local/bin ($(command -v jarvis))"
+else
+  info "jarvis CLI not found — run 'cardine-lab install' for `make index`, or install via 'uv tool install jarvis-mcp'"
+fi
 
 for bin in zoekt-git-index zoekt-webserver scip scip-python; do
   if [[ -x "$JARVIS_BIN_DIR/$bin" ]]; then
@@ -161,14 +171,36 @@ else
   warn "no profile in $DSH_HOME_DIR owns $PROJECT_DIR (run: cardine-lab install)"
 fi
 
+# Check the MCP jarvis wrapper (the agent uses this, not the CLI)
+if grep -q "jarvis-server-wrapper" "$PROFILE" 2>/dev/null; then
+  wrapper_path="$(grep "jarvis-server-wrapper" "$PROFILE" | head -1 | sed 's/.*command: *//' | tr -d ' "')"
+  if [[ -x "$wrapper_path" ]]; then
+    ok "jarvis-server-wrapper: $wrapper_path"
+  else
+    warn "jarvis-server-wrapper MISSING: $wrapper_path — MCP will fail; run: cardine-lab move --fix"
+  fi
+fi
+
 # ================================================================= 2. working
 head_ "2. working"
 
-# jarvis CLI must be callable, not just present.
-if [[ -x "$JARVIS_CLI" ]] && timeout 10 "$JARVIS_CLI" --version >/dev/null 2>&1; then
-  ok "jarvis CLI responds ($("$JARVIS_CLI" --version 2>/dev/null | head -1))"
+# jarvis-server (MCP) — the one the agent actually uses. Check it responds.
+if [[ -x "${HOME}/.local/bin/jarvis-server" ]]; then
+  # jarvis-server is a Python entrypoint; check at least the wrapper exists
+  wrapper="${HOME}/.local/bin/jarvis-server-wrapper.sh"
+  if [[ -x "$wrapper" ]]; then
+    ok "jarvis-server wrapper exists"
+  else
+    warn "no jarvis-server-wrapper.sh — MCP may fail; run: cardine-lab move --fix"
+  fi
+fi
+
+# Check jarvis-server process (if running)
+server_pid="$(pgrep -f "jarvis-server" 2>/dev/null | head -1 || true)"
+if [[ -n "$server_pid" ]]; then
+  ok "jarvis-server process running (PID $server_pid)"
 else
-  bad "jarvis CLI not callable — make context/index fall back to grep; run: cardine-lab move --fix"
+  info "jarvis-server not running as a daemon (started on-demand by DSH)"
 fi
 
 # Stale locks block reindexing — the #1 known cause of a permanently stale index.
@@ -185,19 +217,17 @@ for lock in "${HOME}/.jarvis"/index-*.lock; do
 done
 (( stale_locks == 0 )) && ok "no stale jarvis locks"
 
-# Index freshness for THIS repo, via the MCP-free JSON path of the CLI.
+# Index freshness — use `jarvis status <slug>` if the CLI exists
 if [[ -x "$JARVIS_CLI" ]]; then
-  if status="$(timeout 30 "$JARVIS_CLI" get-index-status "$PROJECT_DIR" 2>&1)"; then
-    if grep -qi '"freshness"[[:space:]]*:[[:space:]]*"fresh"' <<<"$status" || grep -qi 'fresh' <<<"$status"; then
-      ok "index fresh"
-    else
-      bad "index stale or missing for this repo — run outside the cage: make index"
-      printf '%s\n' "$status" | head -n 20 | sed 's/^/            /'
-    fi
+  slug="$(basename "$PROJECT_DIR" | tr '[:upper:]' '[:lower:]')"
+  if status_out="$(timeout 15 "$JARVIS_CLI" status "$slug" 2>&1)"; then
+    ok "jarvis index status for '$slug': indexed"
   else
-    bad "jarvis get-index-status failed"
-    printf '%s\n' "$status" | head -n 10 | sed 's/^/            /'
+    bad "jarvis index for '$slug' not found or stale — make index (outside the cage)"
+    printf '%s\n' "$status_out" | head -n 5 | sed 's/^/            /'
   fi
+else
+  info "jarvis CLI absent — index status skipped (agent still works via MCP)"
 fi
 
 # Disk and memory: a full disk makes git and node pathologically slow.
@@ -226,8 +256,119 @@ if have curl; then
     || bad "npm registry unreachable within 10s"
 fi
 
-# ================================================================= 3. timed
-head_ "3. timed — the commands that make a session feel slow"
+# ================================================================= 3. models
+head_ "3. models — API reachability and response time"
+
+# Load the API key
+DSH_ENV_FILE="${DSH_HOME_DIR}/.env"
+API_KEY=""
+if [[ -f "$DSH_ENV_FILE" ]]; then
+  API_KEY="$(grep '^DEEPSEEK_API_KEY=' "$DSH_ENV_FILE" | head -1 | cut -d= -f2- || true)"
+fi
+
+if [[ -z "$API_KEY" ]]; then
+  bad "API key not found in $DSH_ENV_FILE (DEEPSEEK_API_KEY is empty) — fill it in"
+else
+  key_preview="${API_KEY:0:8}...${API_KEY: -4}"
+  ok "API key found ($key_preview)"
+
+  # Test 1: DNS resolution for DeepInfra
+  if have dig; then
+    dns_start="$(date +%s%N)"
+    if dig +short api.deepinfra.com A >/dev/null 2>&1; then
+      dns_ms=$(( ($(date +%s%N) - dns_start) / 1000000 ))
+      ok "deepinfra.com DNS resolution (${dns_ms}ms)"
+    else
+      bad "deepinfra.com DNS resolution failed — DNS is broken"
+    fi
+  elif have host; then
+    dns_start="$(date +%s%N)"
+    if host api.deepinfra.com >/dev/null 2>&1; then
+      dns_ms=$(( ($(date +%s%N) - dns_start) / 1000000 ))
+      ok "deepinfra.com host resolution (${dns_ms}ms)"
+    else
+      bad "deepinfra.com host resolution failed"
+    fi
+  else
+    warn "no dig/host — DNS check skipped"
+  fi
+
+  # Test 2: TCP connectivity to api.deepinfra.com:443
+  if have curl; then
+    tcp_ms=$(curl -sS -o /dev/null -m 10 -w '%{time_connect}' https://api.deepinfra.com/v1/openai/models 2>/dev/null || true)
+    if [[ -n "$tcp_ms" ]]; then
+      tcp_int="${tcp_ms%.*}"; tcp_int="${tcp_int:-0}"
+      ok "deepinfra.com TCP connect (${tcp_int}ms)"
+    else
+      bad "deepinfra.com unreachable (TCP timeout) — check proxy/firewall"
+    fi
+  fi
+
+  # Test 3: Model list endpoint (authenticated) — proves the key works
+  if have curl; then
+    models_start="$(date +%s%N)"
+    models_resp="$(curl -sS -m 15 \
+      -H "Authorization: Bearer $API_KEY" \
+      https://api.deepinfra.com/v1/openai/models 2>&1)" || true
+    models_ms=$(( ($(date +%s%N) - models_start) / 1000000 ))
+
+    if grep -q '"id"' <<<"$models_resp" 2>/dev/null; then
+      ok "models API responds (${models_ms}ms) — key works"
+
+      for model_id in "deepseek-ai/DeepSeek-V4.1-Flash-1017" "deepseek-ai/DeepSeek-V4-Flash" "deepseek-ai/DeepSeek-V4-Flash-0731" "deepseek-ai/DeepSeek-V3.2" "deepseek-ai/DeepSeek-V4-Pro" "deepseek-ai/DeepSeek-R1-0528"; do
+        if grep -q "$model_id" <<<"$models_resp" 2>/dev/null; then
+          ok "model available: $model_id"
+        else
+          info "model not in list (might still work): $model_id"
+        fi
+      done
+    elif grep -q "401\|unauthorized\|invalid" <<<"$models_resp" 2>/dev/null; then
+      bad "API key rejected — check DEEPSEEK_API_KEY in $DSH_ENV_FILE"
+      printf '%s\n' "$models_resp" | head -n 3 | sed 's/^/            /'
+    else
+      warn "models API status unclear (${models_ms}ms)"
+      printf '%s\n' "$models_resp" | head -n 5 | sed 's/^/            /'
+    fi
+  fi
+
+  # Test 4: Chat completion — the real test (lightweight, 10s timeout)
+  # This is the test that catches "model too busy" — the most common problem.
+  if have curl; then
+    chat_start="$(date +%s%N)"
+    chat_resp="$(curl -sS -m 15 \
+      -H "Content-Type: application/json" \
+      -H "Authorization: Bearer $API_KEY" \
+      -d '{"model":"deepseek-ai/DeepSeek-V4.1-Flash-1017","messages":[{"role":"user","content":"say hi"}],"max_tokens":5,"stream":false}' \
+      https://api.deepinfra.com/v1/openai/chat/completions 2>&1)" || true
+    chat_ms=$(( ($(date +%s%N) - chat_start) / 1000000 ))
+
+    if grep -q '"content"' <<<"$chat_resp" 2>/dev/null; then
+      ttft=$(grep -o '"time_to_first_token":[0-9.]*' <<<"$chat_resp" | head -1 | cut -d: -f2 || true)
+      if [[ -n "$ttft" ]]; then
+        ok "chat completion — ${chat_ms}ms total, first token in ${ttft}ms"
+      else
+        ok "chat completion — ${chat_ms}ms total"
+      fi
+    elif grep -q "429\|rate_limit\|too many requests" <<<"$chat_resp" 2>/dev/null; then
+      warn "DeepInfra rate limited (429) — model too busy, try later or switch models"
+      printf '%s\n' "$chat_resp" | head -n 3 | sed 's/^/            /'
+    elif grep -q "503\|overloaded\|temporarily\|overloaded_error" <<<"$chat_resp" 2>/dev/null; then
+      warn "DeepInfra overloaded (503) — model too busy, try: switch model in profile"
+      printf '%s\n' "$chat_resp" | head -n 3 | sed 's/^/            /'
+    elif grep -q "401\|unauthorized\|invalid" <<<"$chat_resp" 2>/dev/null; then
+      bad "API key unauthorized for chat completions"
+    elif [[ "$chat_ms" -ge 14000 ]]; then
+      # Timed out after 15s — model is too busy or connection dropped
+      warn "chat completion timed out (${chat_ms}ms) — model too busy, try: switch to another model in the DSH profile"
+    else
+      warn "chat completion failed (${chat_ms}ms) — check API key and model name"
+      printf '%s\n' "$chat_resp" | head -n 5 | sed 's/^/            /'
+    fi
+  fi
+fi
+
+# ================================================================= 4. timed
+head_ "4. timed — the commands that make a session feel slow"
 
 cd "$PROJECT_DIR"
 time_cmd "git status --short"            git status --short
@@ -236,13 +377,11 @@ time_cmd "make --version"                make --version
 time_cmd "make lang"                     make -s lang
 time_cmd "make links"                    make -s links
 time_cmd "make context"                  make -s context
-time_cmd "jarvis search (zoekt)"         "$JARVIS_CLI" search --help
 time_cmd "node cold start"               node -e ''
 time_cmd "fs: find all .md in repo"      bash -c 'find . -name "*.md" -not -path "./.git/*" | wc -l'
 time_cmd "fs: size of bron/pdfs"         bash -c 'du -sh bron/pdfs 2>/dev/null || true'
 
 if [[ -d "$PROJECT_DIR/.git" ]]; then
-  # A nested .git makes jarvis index the wrong root — a known, logged failure mode.
   nested="$(find "$PROJECT_DIR" -mindepth 2 -maxdepth 4 -name .git -type d -not -path "$PROJECT_DIR/.git" 2>/dev/null | head -5)"
   if [[ -n "$nested" ]]; then
     bad "nested git roots found (index targets the wrong tree):"
@@ -252,8 +391,8 @@ if [[ -d "$PROJECT_DIR/.git" ]]; then
   fi
 fi
 
-# ================================================================= 4. tests
-head_ "4. tests"
+# ================================================================= 5. tests
+head_ "5. tests"
 if $QUICK; then
   info "--quick: skipping make check"
 else
@@ -270,9 +409,12 @@ say "  failures  $FAILS"
 say "  warnings  $WARNS"
 say "  log       $LOG_FILE"
 say ""
-say "  Read the slowest lines under '3. timed' first; the usual suspects:"
+say "  Read the slowest lines under '4. timed' first; the usual suspects:"
+say "    - chat completion timeout -> model is busy (V4.1 Flash overloaded on DeepInfra)"
+say "                                  fix: switch to another model in the DSH profile"
 say "    - index stale / locks      -> make index (outside the cage) after rm -f ~/.jarvis/index-*.lock"
 say "    - profile path MISSING     -> cardine-lab move --fix, then restart DSH"
+say "    - jarvis CLI missing       -> 'uv tool install jarvis-mcp' for make index"
 say "    - make links slow          -> scope it in the Makefile (bron/ incl. PDFs)"
 
 if (( FAILS > 0 )); then

@@ -498,6 +498,11 @@ cat > "${DSH_PROFILE_DIR}/cordis.patch.yml" <<PATCHEOF
             name: DeepSeek V4 Flash 0731 (DeepInfra)
           - id: deepseek-ai/DeepSeek-V3.2
             name: DeepSeek V3.2 (DeepInfra)
+          # Backups for when V4.1 Flash is overloaded (own GPU pools).
+          - id: deepseek-ai/DeepSeek-V4-Pro
+            name: DeepSeek V4 Pro (DeepInfra)
+          - id: deepseek-ai/DeepSeek-R1-0528
+            name: DeepSeek R1 0528 (DeepInfra)
 
 - id: acp
   config:

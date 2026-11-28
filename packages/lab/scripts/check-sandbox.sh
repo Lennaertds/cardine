@@ -15,7 +15,26 @@ LAB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CARDINE_DIR="$(cd "$LAB_DIR/../.." && pwd)"
 INSTALL="$LAB_DIR/install-lab.sh"
 BWRAP="$LAB_DIR/cardine-bwrap"
-PROFILE="${DSH_HOME:-$HOME/.dsh}/profiles/acp/cordis.patch.yml"
+DSH_HOME_DIR="${DSH_HOME:-$HOME/.dsh}"
+PROJECT_DIR="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+
+# Find the profile that owns this project, same logic as cardine-speed.sh
+PROFILE=""
+for p in "$DSH_HOME_DIR"/profiles/*/cordis.patch.yml; do
+  [[ -f "$p" ]] || continue
+  if [[ "$(awk '/^ *workspaceRoot:/{sub(/^ *workspaceRoot: */,""); print; exit}' "$p")" = "$PROJECT_DIR" ]]; then
+    PROFILE="$p"
+    break
+  fi
+done
+# Fallback: use the active DSH_PROFILE env var, or default to acp
+if [[ -z "$PROFILE" && -n "${DSH_PROFILE:-}" ]]; then
+  PROFILE="$DSH_HOME_DIR/profiles/$DSH_PROFILE/cordis.patch.yml"
+  [[ -f "$PROFILE" ]] || PROFILE=""
+fi
+if [[ -z "$PROFILE" ]]; then
+  PROFILE="${DSH_HOME:-$HOME/.dsh}/profiles/acp/cordis.patch.yml"
+fi
 
 fails=0
 warns=0
@@ -30,28 +49,28 @@ else
   bad "shell cage (check-bwrap-secrets)"
 fi
 
-echo "check-sandbox: leesgrens en repo-secrets"
+echo "check-sandbox: read boundary and repo secrets"
 if bash "$LAB_DIR/scripts/check-secrets.sh"; then
   ok "guard tests and no secret in git"
 else
-  bad "leesgrens (check-secrets)"
+  bad "read boundary (check-secrets)"
 fi
 
-echo "check-sandbox: profielbron (install-lab.sh)"
+echo "check-sandbox: profile source (install-lab.sh)"
 need() {
   local label="$1" pattern="$2"
   if grep -q "$pattern" "$INSTALL"; then
     ok "$label"
   else
-    bad "$label ontbreekt in install-lab.sh"
+    bad "$label missing in install-lab.sh"
   fi
 }
 need "sandbox-policy workspace-write" "mode: workspace-write"
 need "approval never" "policy: never"
-need "tool-fs write uit" "write: false"
-need "tool-fs edit uit" "edit: false"
-need "tool-fs applyPatch uit" "applyPatch: false"
-need "workspaceRoot is de repo" 'workspaceRoot: ${REPO_ROOT}'
+need "tool-fs write off" "write: false"
+need "tool-fs edit off" "edit: false"
+need "tool-fs applyPatch off" "applyPatch: false"
+need "workspaceRoot is the repo" 'workspaceRoot: ${REPO_ROOT}'
 if grep -q 'process.cwd()' "$INSTALL"; then
   bad "install-lab.sh still uses process.cwd()"
 else
@@ -65,10 +84,10 @@ fi
 if grep -q 'tool-fs-search' "$INSTALL" && grep -A2 'id: tool-fs-search' "$INSTALL" | grep -q 'disabled: true'; then
   bad "tool-fs-search is off (glob/grep must stay on)"
 else
-  ok "glob/grep blijven aan"
+  ok "glob/grep stay on"
 fi
 
-echo "check-sandbox: kooi-bron (cardine-bwrap)"
+echo "check-sandbox: cage source (cardine-bwrap)"
 if grep -q 'tmp-overlay\|overlay-src' "$BWRAP"; then
   bad "cardine-bwrap still uses an overlay"
 else
@@ -90,7 +109,7 @@ else
   ok "the shell network stays open"
 fi
 
-echo "check-sandbox: geïnstalleerd profiel"
+echo "check-sandbox: installed profile"
 if [[ -f "$PROFILE" ]]; then
   live_ok=1
   grep -q 'policy: never' "$PROFILE" || live_ok=0
@@ -100,13 +119,14 @@ if [[ -f "$PROFILE" ]]; then
   if grep -q 'process.cwd()' "$PROFILE"; then
     live_ok=0
   fi
+  profile_name="$(basename "$(dirname "$PROFILE")")"
   if [[ "$live_ok" -eq 1 ]]; then
-    ok "profile on disk matches (applies after a new DSH session)"
+    ok "profile '$profile_name' on disk matches (applies after a new DSH session)"
   else
-    warn "profile on disk differs — rerun install-lab.sh, then restart DSH"
+    warn "profile '$profile_name' on disk differs — rerun install-lab.sh, then restart DSH"
   fi
 else
-  warn "no $PROFILE — expected on a fresh checkout, locally: make install-lab"
+  warn "no profile at $PROFILE — expected on a fresh checkout, locally: make install-lab"
 fi
 
 echo "check-sandbox: matrix"

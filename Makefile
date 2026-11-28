@@ -33,6 +33,7 @@ PORTS :=
 .PHONY: help setup env doctor dev up down logs status check check-full links smoke fmt build \
 	    data seed db-reset adr spec log meeting experiment docs-health clean \
 	    security-scan security-scan-quick obs-up obs-down obs-status \
+	    doctor which-model \
 	    bench perf-check deps-audit polyglot-check radar-check radar-reminder \
 	    digest-check digest-reminder digest-fetch digest-propose digest-week native-bindings-strict \
 	    install-lab move move-fix env-status index jarvis-check sandbox-check sandbox-secrets secrets-check \
@@ -106,10 +107,6 @@ env: ## create .env from every .env.example that has none yet
 	  if [ ! -e "$$target" ]; then cp "$$example" "$$target"; echo "aangemaakt: $$target"; fi; \
 	done
 
-doctor: ## check that every tool the apps need is installed
-	@missing=0; for tool in $(sort $(TOOLS)); do \
-	  if command -v $$tool >/dev/null; then echo "ok    $$tool"; else echo "MIST  $$tool"; missing=1; fi; \
-	done; exit $$missing
 
 ##@ Running locally
 dev: ## start all apps at once; Ctrl-C stops everything
@@ -348,6 +345,12 @@ finish: check ## finish in one call: make finish m="reason · files · test · r
 
 env-status: jarvis-check ## status of DSH, Jarvis and this environment (packages/lab/cardine-status.sh + jarvis-check)
 	@bash packages/lab/cardine-status.sh
+
+doctor: ## full diagnostic: binaries, sandbox, model reachability, speed, and tests (packages/lab/cardine-speed.sh)
+	@bash packages/lab/cardine-speed.sh
+
+which-model: ## rank and test which DeepSeek model works best right now
+	@bash packages/lab/cardine-which-model.sh
 
 index: ## build the Jarvis code index for this repo (run outside the sandbox)
 	@command -v jarvis >/dev/null || { echo "jarvis not found on PATH" >&2; exit 1; }

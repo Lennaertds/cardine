@@ -3,6 +3,9 @@
 > **Role:** this is one repo with two kinds of work — the **standard** (kit, sources,
 > sjablonen) and the **lab/packages**. Read the right section.
 > **Not here:** product docs and ADRs → [docs/INDEX.md](docs/INDEX.md).
+>
+> **Speed principle:** answer fast, code fast, do not dig deeper than the prompt asks.
+> If you need more info, ask 1 short question and wait.
 
 ## Never
 
@@ -38,37 +41,44 @@
 | Read the start context in one go | `make context [s=<slug>]` |
 | Finish in one call (`make check` + daily log) | `make finish m="<reason> · <files> · <test> · <rest> · <item>"` |
 | Check everything / extended | `make check` · `make check-full` |
+| **Full diagnostic** (models, speed, sandbox, tests) | `make doctor` · `cardine-lab doctor` |
 | Start locally / work item / ADR | `make dev` · `make spec s=<slug>` · `make adr t="<decision as a sentence>"` |
 | Environment status | `make env-status` |
 
 All commands (incl. opt-in `security-scan*`, `obs-*`, `perf-*`, `deps-audit`, `polyglot-check`, `radar-*`, `digest-*`): `make help`.
 
-## Working
+## Working — speed focus
 
-- **Start with** `make context s=<slug>`: shows this AGENTS.md + rules + backlog in one call. Never separate reads. Without `s=` only context + work. Then go straight to the target file.
-- **Straight to the target file** (open `<folder>/INDEX.md` only if the exact file is unknown): `standard/` (rules), `kit/` (files, map: `kit/README.md`), `sjablonen/` (fill-in guides), `new-project/`, `existing-project/`, `measurement/`, `bron/` (knowledge), `packages/` (lab and structure), `docs/`.
-- **Three-place rule:** a change to the standard touches `standard/<topic>.md`, the `kit/` file and `sjablonen/<topic>.md`. Start with `make trio s=<topic>` and update them together.
-- **New kit file:** the right layer, with `{{PROJECT}}`, `<…>` and `<!-- als: <key>` … `-->`, plus a row in `kit/README.md` and a guide in `sjablonen/`.
-- **Shape:** tabs in `Makefile`/`*.mk`. Every doc starts with `# Title`, `> **Role:**` and `> **Not here:**`. **Language: English** — docs, comments, CLI help and error messages ([ADR 0018](docs/decisions/0018-english-is-the-only-project-language.md)); `bron/` stays Dutch. Principles as `P1`–`P28`, sources as `§n`.
-- **P28 — mandatory:** a deliberately incomplete delivery in `kit/` or `standard/` gets a section `## Deliberately later` in the affected architecture doc (table: extension · why later · ask when).
-- **Focus on the prompt:** only do what is asked for, don't keep digging without asking and giving a status update.
+**Start with** `make context s=<slug>`: shows this AGENTS.md + rules + backlog in one call. Never separate reads. Without `s=` only context + work. Then go straight to the target file.
 
-### Kind of task
+**Straight to the target file** — no browsing. Open `<folder>/INDEX.md` only if the exact file is unknown: `standard/` (rules), `kit/` (files, map: `kit/README.md`), `sjablonen/` (fill-in guides), `new-project/`, `existing-project/`, `measurement/`, `bron/` (knowledge), `packages/` (lab and structure), `docs/`.
 
-| Kind | Signals | Do first | Only then |
-|------|---------|----------|-----------|
-| **Sources** | video, article, "look up", `§` | `make next-ids`; facts in `bron/bronnen.md` + `bron/bronnen-index.md` | Kit only via [brug.md](bron/fundament/brug.md) + your yes |
-| **Ideas** | "maybe", brainstorm, "note it" | Short interview (1–2 questions); record in `bron/inbox.md` or bridge **Later** | No kit edit until an explicit yes |
-| **Kit / standard** | "in the kit", bootstrap, Make target | `make trio s=<topic>` + bridge checklist | Change in 3 places + `make check` |
-| **Bootstrap run** | `make bootstrap`, GymFreak/Caddie | Follow [BOOTSTRAP.md](BOOTSTRAP.md) in that project | — |
-| **Lab / packages** | `packages/`, install, sandbox, DSH | Straight to `packages/lab/` or `packages/structure/` | `make check` |
-| **Maintenance** | links, mindmap, small fix | Execute straight away if the task is clear | — |
+**Do exactly what the prompt says** — no more, no less. If the prompt says "add X to file Y", do that and stop. Do not ask "should I also Z?" unless X breaks without Z. Do not research the architecture, read related docs, or explore unless the prompt explicitly says "investigate" or "design".
 
-- Unclear or exploratory? No big edits: ask 1–2 focused questions first and wait for agreement.
+**Three-place rule** applies only when the prompt specifically asks for kit work: a change to the standard touches `standard/<topic>.md`, the `kit/` file and `sjablonen/<topic>.md`. Start with `make trio s=<topic>` and update them together.
+
+**Shape:** tabs in `Makefile`/`*.mk`. Every doc starts with `# Title`, `> **Role:**` and `> **Not here:**`. **Language: English** — docs, comments, CLI help and error messages ([ADR 0018](docs/decisions/0018-english-is-the-only-project-language.md)); `bron/` stays Dutch.
+Principles as `P1`–`P28`, sources as `§n`.
+
+**P28 — mandatory:** a deliberately incomplete delivery in `kit/` or `standard/` gets a section `## Deliberately later` in the affected architecture doc (table: extension · why later · ask when).
+
+### Kind of task — fast decision guide
+
+| Kind | Signals | Do | Don't |
+|------|---------|----|-------|
+| **Sources** | video, article, `§` | `make next-ids`; record in `bron/bronnen.md` | Don't touch kit without explicit yes |
+| **Ideas** | "maybe", brainstorm | 1 short question; record in `bron/inbox.md` | No edits |
+| **Kit** | "in the kit", bootstrap | `make trio s=<topic>` | Everything in 3 places then done |
+| **Quick fix** | typo, broken link, small script | Fix it, `make check`, done | No context load, no research |
+| **Lab** | `packages/`, install, sandbox | `packages/lab/` or `packages/structure/` | `make check` |
+| **Diagnostic** | "check X", "why slow", "doctor" | `packages/lab/cardine-speed.sh` | Straight to results |
+
+- **Unclear?** Ask 1 focused question, then wait. Do not guess and do not make big edits.
 
 ## Finishing
 
-1. **Bundle in 1 call:** `make finish` (with `m=` — the standard and the lab use the same parameter) — check + log in one call.
+1. **Bundle in 1 call:** `make finish` (with `m=`) — check + log in one call.
 2. Updated `INDEX.md` (or `kit/README.md`) touched by the change.
 3. For a new principle or source: an ID via `make next-ids` recorded in `bron/principes.md` or `bron/bronnen-index.md`.
 4. Kit slice with deliberate omissions: `## Deliberately later` updated (P28).
+5. **If it's a lab diagnostic fix** (speed, sandbox, doctor, model check): no daily log needed, just report the result.

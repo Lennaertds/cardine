@@ -4,13 +4,15 @@
 # Does nothing beyond calling the scripts in this package with absolute paths,
 # so that `npm i -g @lennaertds/cardine-lab` works from any cwd.
 #
-#   cardine-lab install [--force]   → install-lab.sh (idempotent)
-#   cardine-lab move [opts]         → cardine-move.sh (the project moved; --fix)
-#   cardine-lab status [opts]       → cardine-status.sh (--json, --verbose, --fix)
+# Commands:
+#   install   → install-lab.sh
+#   move      → cardine-move.sh
+#   status    → cardine-status.sh
+#   doctor    → cardine-speed.sh (full diagnostic)
+#   speed     → cardine-speed.sh (alias)
+#   which-model → cardine-which-model.sh
 set -euo pipefail
 
-# Same trap as bin/cardine: through the npm symlink BASH_SOURCE[0] is the link in
-# <prefix>/bin, not the file inside the package.
 SELF="$(readlink -f "${BASH_SOURCE[0]}")"
 LAB_DIR="$(cd "$(dirname "${SELF}")/.." && pwd)"
 
@@ -23,14 +25,19 @@ Usage: cardine-lab <command> [options]
   move [opts]         the project moved: re-point the profile and repair the
                       client. Options: --fix  (without: dry run)  --skip-index
   status [opts]       status of the environment. Options: --json --verbose --fix
+  doctor [opts]       full diagnostic: binaries, sandbox, model reachability,
+                      speed timing, and tests. Options: --quick (skip tests)
+  speed [opts]        alias for doctor. Options: --quick --log <path>
+  which-model         rank and test which DeepSeek model works best right now
   version             version of this package
   -h, --help          this help
 
 Examples:
   cardine-lab install
   cardine-lab move --fix
-  cardine-lab status --verbose
-  cardine-lab status --fix
+  cardine-lab doctor
+  cardine-lab doctor --quick
+  cardine-lab which-model
 USAGE
 }
 
@@ -46,6 +53,13 @@ case "${1:-}" in
   status)
     shift
     exec bash "${LAB_DIR}/cardine-status.sh" "$@"
+    ;;
+  doctor|speed)
+    shift
+    exec bash "${LAB_DIR}/cardine-speed.sh" "$@"
+    ;;
+  which-model)
+    exec bash "${LAB_DIR}/cardine-which-model.sh"
     ;;
   version)
     node -p "require('${LAB_DIR}/package.json').version"
