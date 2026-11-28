@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # cardine-which-model.sh — which models are usable right now?
 #
-# Measures response time for every DeepSeek model in the active profiles
+# Measures response time for every model in the active profiles
 # (ACP primary, repo-specific secondary) and combines with live pricing
-# from the DeepInfra API. Shows two ranked tables: workhorses and deep thinkers.
+# from the DeepInfra API. Ranks by speed and price, ends with one recommendation and skips stale models.
 #
 # Usage:
 #   bash packages/lab/cardine-which-model.sh
@@ -47,7 +47,13 @@ CYAN='\033[0;36m'; BOLD='\033[1m'; DIM='\033[2m'; NC='\033[0m'
 
 if [[ -z "$API_KEY" ]]; then
   echo -e "${RED}✗${NC} No API key found in $DSH_ENV_FILE"
-  echo "  Fill in DEEPSEEK_API_KEY and try again."
+  if [[ "$DSH_HOME_DIR" != "${HOME}/.dsh" ]]; then
+    echo "  Note: DSH_HOME is set to '$DSH_HOME_DIR' (not the default ${HOME}/.dsh), so the key is looked up there."
+  fi
+  echo "  The key must live in ${HOME}/.dsh/.env -- outside the workspace, chmod 600:"
+  echo "      DEEPSEEK_API_KEY=sk-..."
+  echo "  An '.env' inside the workspace is masked by the sandbox (cardine-bwrap + secrets-guard),"
+  echo "  so it reads empty and is never the fix. Do not create one there. Fill in ${HOME}/.dsh/.env and re-run."
   exit 1
 fi
 
@@ -79,7 +85,7 @@ merge_models() {
     done
     [[ "$found" -eq 0 ]] && MODEL_IDS+=("$id") && MODEL_NAMES+=("$name")
   done < <(paste -d'|' \
-    <(grep -E '^[[:space:]]+- id: deepseek-ai/' "$f" | sed 's/.*id: //' | tr -d ' ') \
+    <(grep -E '^[[:space:]]+- id: [^[:space:]]+/' "$f" | sed 's/.*id: //' | tr -d ' ') \
     <(grep -E '^[[:space:]]+name: ' "$f" | sed 's/.*name: //' | tr -d '"') )
 }
 
@@ -95,7 +101,7 @@ echo ""
 
 # ── Ping each model ────────────────────────────────────────────────
 echo -e "${BOLD}  ⏱  Testing model response times...${NC}"
-TIMEOUT_S=12
+TIMEOUT_S=14
 TIMINGS_JSON=""
 
 for i in "${!MODEL_IDS[@]}"; do

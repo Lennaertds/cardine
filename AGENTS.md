@@ -6,6 +6,8 @@
 >
 > **Speed principle:** answer fast, code fast, do not dig deeper than the prompt asks.
 > If you need more info, ask 1 short question and wait.
+> **Output:** be short. No narration before a tool call, and never repeat the same
+> intent in prose instead of actually calling the tool. Just run it.
 
 ## Never
 

@@ -349,7 +349,7 @@ env-status: jarvis-check ## status of DSH, Jarvis and this environment (packages
 doctor: ## full diagnostic: binaries, sandbox, model reachability, speed, and tests (packages/lab/cardine-speed.sh)
 	@bash packages/lab/cardine-speed.sh
 
-which-model: ## rank and test which DeepSeek model works best right now
+which-model: ## which model to use: rank + ping configured models and recommend one
 	@bash packages/lab/cardine-which-model.sh
 
 index: ## build the Jarvis code index for this repo (run outside the sandbox)

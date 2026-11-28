@@ -28,7 +28,7 @@ Usage: cardine-lab <command> [options]
   doctor [opts]       full diagnostic: binaries, sandbox, model reachability,
                       speed timing, and tests. Options: --quick (skip tests)
   speed [opts]        alias for doctor. Options: --quick --log <path>
-  which-model         rank and test which DeepSeek model works best right now
+  which-model         rank and ping configured models, then recommend one
   version             version of this package
   -h, --help          this help
 

@@ -267,7 +267,7 @@ if [[ -f "$DSH_ENV_FILE" ]]; then
 fi
 
 if [[ -z "$API_KEY" ]]; then
-  bad "API key not found in $DSH_ENV_FILE (DEEPSEEK_API_KEY is empty) — fill it in"
+  bad "API key not found in $DSH_ENV_FILE (DEEPSEEK_API_KEY is empty) — fill it in (${HOME}/.dsh/.env, outside the workspace; an in-workspace .env is sandbox-masked and is never the fix)"
 else
   key_preview="${API_KEY:0:8}...${API_KEY: -4}"
   ok "API key found ($key_preview)"

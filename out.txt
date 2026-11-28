@@ -1,0 +1,2 @@
+[0;31m✗[0m No API key found in /home/ventje/Documents/Student_Zelfstandige/Cardine/cardine/.dsh-repro/.env
+  Fill in DEEPSEEK_API_KEY and try again.
