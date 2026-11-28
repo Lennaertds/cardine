@@ -10,7 +10,7 @@ kit/new-project.sh <dir> [--profile app|research|studie|schoolwerk] [--team] [--
 ```
 
 - **New project:** follow [new-project](../new-project/INDEX.md). The script creates the folder, copies the layers and runs `git init`.
-- **Existing project:** follow [existing-project](../existing-project/INDEX.md). Start with `--dry-run`: it shows what is missing. The script never overwrites an existing file; what was already there appears in the output with `=`, so you can merge it by hand.
+- **Existing project:** follow [existing-project](../existing-project/INDEX.md). Start with `--dry-run`: it shows what is missing. The script never overwrites an existing file; what was already there appears once in the output: `=` under "yours" for your own files or an earlier run, `!` for a file two layers both ship (README.md, AGENTS.md: identical, the first layer wins).
 - **By hand:** copy the contents of a layer into the project root (`cp -rn kit/kern/. <project>/`). Then replace `{{PROJECT}}` and `{{DATE}}` yourself, and remove the `<!-- als: … -->` blocks that do not apply.
 
 ## Layers

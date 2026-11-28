@@ -110,12 +110,16 @@ render() {
   chmod --reference="$1" "$2"
 }
 
-created=()
-skipped=()
-new_gitkeeps=()
+declare -a created=()
+declare -a skipped=()        # every skipped file (deduped), in order
+declare -a skipped_kit=()    # ... that an earlier kit layer wrote: two layers claim the same path
+declare -a skipped_yours=()  # ... that were already yours (earlier run or your own file)
+declare -a new_gitkeeps=()
+declare -A made_this_run=()  # files this run created, to tell a layer collision from an old file
 
 copy_layer() {
-  local source="$1" dest_root="$2" file rel dest dir
+  local source="$1" dest_root="$2" file rel dest dir key
+  local -a layer_existing=()
   while IFS= read -r -d '' file; do
     rel="${file#"$source"/}"
     dest="$dest_root/$rel"
@@ -124,7 +128,7 @@ copy_layer() {
       continue
     fi
     if [[ -e "$dest" || -L "$dest" ]]; then
-      skipped+=("${dest#"$target_abs"/}")
+      layer_existing+=("$dest")
       continue
     fi
     created+=("${dest#"$target_abs"/}")
@@ -135,9 +139,24 @@ copy_layer() {
     else
       render "$file" "$dest"
     fi
+    made_this_run[$dest]=1
     [[ "$(basename "$file")" != .gitkeep ]] || new_gitkeeps+=("$dest")
   done < <(find "$source" -mindepth 1 \( -type f -o -type l \) \
     ! -path '*/__pycache__/*' ! -name '*.pyc' ! -name '*.pyo' -print0 | sort -z)
+  for dest in "${layer_existing[@]}"; do
+    key="${dest#"$target_abs"/}"
+    # Reported by an earlier layer: every layer carries the file, it is not a
+    # second hit (old kit versions copied each layer twice).
+    [[ " ${skipped[*]} " == *" $key "* ]] && continue
+    skipped+=("$key")
+    # kern and team both have README.md (and AGENTS.md); the versions are the
+    # same, so the first layer's copy is no loss and goes apart, not under "yours".
+    if [[ "$key" == README.md || "$key" == AGENTS.md || -n "${made_this_run[$dest]:-}" ]]; then
+      skipped_kit+=("$key")
+    else
+      skipped_yours+=("$key")
+    fi
+  done
 }
 
 missing_apps=()
@@ -182,8 +201,15 @@ echo "Project: $name (profile: ${profile:-none}; $mode; modules: ${modules[*]:-n
 echo "$verb: ${#created[@]} files"
 if ((dry_run && ${#created[@]})); then printf '  + %s\n' "${created[@]}"; fi
 if ((${#skipped[@]})); then
-  echo "already present, left alone: ${#skipped[@]} (merge the kit version by hand if you want them)"
-  printf '  = %s\n' "${skipped[@]}"
+  echo "already present, left alone: ${#skipped[@]}"
+  if ((${#skipped_kit[@]})); then
+    echo "  kit files that two layers claim (the first layer won; merge by hand if you want the other version):"
+    printf '  ! %s\n' "${skipped_kit[@]}"
+  fi
+  if ((${#skipped_yours[@]})); then
+    echo "  yours (an earlier run or your own file):"
+    printf '  = %s\n' "${skipped_yours[@]}"
+  fi
 fi
 if ((${#missing_apps[@]})); then
   echo "skipped stacks:"
@@ -192,4 +218,7 @@ fi
 if ((!dry_run)); then
   echo
   echo "Next step: cd $target_abs && make setup && make check"
+  if ((${#stacks[@]} == 0)); then
+    echo "  No stacks (yet): make check stops with \"does not check any app yet\" until the first stack is in (see step 3)."
+  fi
 fi

@@ -70,7 +70,8 @@ The root target `check` depends on `$(CHECK)` and therefore runs every `check-<a
 |--------|------|
 | `context s=<slug>` | Context bundle: RULES.md + BACKLOG + spec in one output. Replaces 3–4 separate `read_file` calls. Without `s=` only RULES + BACKLOG. |
 | `finish MSG=…` | `check` + logging in one call. Creates a log entry with the message in `docs/work/logs/<today>.md`. |
-| `check` | `links` and every `check-<app>`. **Must be green before you finish.** It also fails while there is no app yet, so an empty project never looks "green". |
+| `check` | `links` and every `check-<app>`. **Must be green before you finish.** Without an app yet it is green when the links are fine, and it says "no app to check yet" instead of failing: the first commit of a kit-only project is no false red. From the first `app.mk` it checks lint, types and tests per app, as before. |
+| `check-syntax` | Dry run of every target in `CHECK`/`CHECK_FULL`: the Makefiles parse. Part of `check` while there is no app yet; runnable on its own any time. |
 | `check-full` | `check` plus `deps-audit` plus `native-bindings-strict` plus `CHECK_FULL`. Runs before a release or in nightly CI. |
 | `links` | Dead relative links in all `.md` files ([check-links.sh](../kit/kern/scripts/check-links.sh)). |
 | `smoke URL=…` | Smoke tests against a running environment, e.g. after a deploy. |

@@ -35,6 +35,11 @@ Subcommands:
   status [opts]      status of the lab environment (--json, --verbose, --fix)
   version            version of this package
 
+A first argument without a slash that is not an existing directory is refused,
+so a mistyped command (e.g. `cardine index` instead of `make index`) cannot
+create a project folder by accident. Use ./name for a new folder in this
+directory, or -- to pass anything else through.
+
 Examples:
   cardine my-project
   cardine ~/code/api --profile app --stacks python,sql --starter
@@ -68,6 +73,20 @@ case "${1:-}" in
     echo "cardine: option '$1' without a target directory" >&2
     usage >&2
     exit 1
+    ;;
+  --) shift ;;
+  *)
+    # Guard rail: `cardine index` once laid a whole kit project down in ./index
+    # (the person meant `make index`). A bare word that is neither a directory
+    # nor a path is almost always a mistyped subcommand.
+    first="$1"
+    if [[ "$first" != */* && ! -d "$first" ]]; then
+      echo "cardine: '$first' is not a directory and not a known subcommand." >&2
+      echo "         Creating a project? Use ./$first (current directory) or a path like ~/code/$first." >&2
+      echo "         Building a code index? That is 'make index' inside the repo, not 'cardine'." >&2
+      echo "         Add -- after the command to pass '$first' through anyway." >&2
+      exit 1
+    fi
     ;;
 esac
 

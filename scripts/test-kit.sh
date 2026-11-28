@@ -4,18 +4,26 @@
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
+# The run lives in tmp/test-kit/ inside the repo (where agents can write). It falls
+# back to a fresh folder under MKTEMP_DIR when tmp/ cannot be cleaned, e.g. a file
+# the sandbox mounted (an undeletable leftover: rm says "Device or resource busy").
+# The fallback is announced, never silent: without it a failure next to leftover
+# state is unreproducible.
 work="$PWD/tmp/test-kit"
-# A previous run can leave an undeletable leftover (e.g. a bind mount in tmp/);
-# then the test falls back to a fresh temporary folder instead of failing on
-# the cleanup.
 if ! rm -rf "$work" 2>/dev/null || ! mkdir -p "$work" 2>/dev/null; then
-  work="$(mktemp -d "${TMPDIR:-/tmp}/cardine-test-kit.XXXXXX")"
-  trap 'rm -rf "$work"' EXIT
+  work="$(mktemp -d "${MKTEMP_DIR:-${TMPDIR:-/tmp}}/cardine-test-kit.XXXXXX")"
+  echo "test-kit: NOTE tmp/test-kit/ cannot be cleaned (sandbox mount?); this run uses $work" >&2
 fi
+trap 'rm -rf "$work" 2>/dev/null || true' EXIT
 
 failures=0
+failed=0
 ok() { echo "ok    $*"; }
 fail() { echo "FAIL  $*" >&2; failures=$((failures + 1)); }
+# The output of a failing check goes to $evidence (not into /dev/null): a failure
+# without its output cannot be read from the log alone.
+evidence="$PWD/tmp/test-kit-failures"
+run_check() { local label="$1"; shift; { "$@" 2>&1; } >"$work/.last" || { mkdir -p "$evidence"; cp "$work/.last" "$evidence/"$((++failed))-$(printf '%s' "$label" | tr -c 'A-Za-z0-9_.-' '_').out; fail "$label (output: ${evidence#"$PWD"/}/)"; return 1; }; }
 check() { local label="$1"; shift; if "$@" >/dev/null 2>&1; then ok "$label"; else fail "$label"; fi; }
 refute() { local label="$1"; shift; if "$@" >/dev/null 2>&1; then fail "$label"; else ok "$label"; fi; }
 
@@ -41,6 +49,13 @@ output_contains() { local text="$1"; shift; { "$@" 2>&1 || true; } | grep -F -- 
 mkdir -p "$solo/apps"/{web,api,analytics,pipeline,native,native-c} "$starter/apps"/{analytics,pipeline,native,native-c}
 for project in "$solo" "$team" "$kern" "$starter"; do assemble "$project" >/dev/null; done
 
+# A silent fallback would hide the cause of the next failure (lesson from the
+# 2026-11-28 run: busied tmp/test-kit with NOTEs read as pass). The run folder
+# must live where the caller can look, unless the fallback asked for MKTEMP_DIR.
+if [[ -z "${MKTEMP_DIR:-}" ]]; then
+  check "test-kit: run folder is tmp/test-kit (not a silent fallback)" test "$work" = "$PWD/tmp/test-kit"
+fi
+
 echo "Samenstellen"
 for project in "$solo" "$team" "$kern" "$starter"; do
   name="$(basename "$project")"
@@ -53,9 +68,24 @@ for project in "$solo" "$team" "$kern" "$starter"; do
   check "$name: tweede run maakt niets aan" second_run_creates_nothing "$project"
 done
 
+echo "new-project output"
+fresh="$work/fresh"
+first_output="$(bash kit/new-project.sh "$fresh" --no-git --profile app --modules research,agent 2>&1)"
+echo "$first_output" >"$work/fresh-output.txt"   # for when a check below fails
+check "fresh: README described as a kit file, not as yours" grep -F '! README.md' <<<"$first_output"
+refute "fresh: nothing called 'yours' on a first run" grep -F 'yours' <<<"$first_output"
+check "fresh: no stacks names the step-3 hint" grep -F 'does not check any app yet' <<<"$first_output"
+# Inner grep: if the outer fails, its stderr says why (the reason is never swallowed).
+refute "fresh: no file reported twice" bash -c "! grep -E '^  [=!] ' '$work/fresh-output.txt' | sort | uniq -d | { duplicates=\$(cat); [ -z \"\$duplicates\" ] || { echo \"reported twice: \$duplicates\" >&2; exit 1; }; }"
+second_output="$(bash kit/new-project.sh "$fresh" --no-git --profile app --modules research,agent --stacks python 2>&1)"
+check "fresh: second run reports your files, not a kit collision" grep -F 'yours' <<<"$second_output"
+refute "fresh: second run does not repeat the stack hint" grep -F 'does not check any app yet' <<<"$second_output"
+
 echo "Solo, team en kern"
-refute "kern: make check is not green without an app" make -C "$kern" check
-check "kern: make check says why" output_contains 'does not check any app yet' make -C "$kern" check
+check "kern: make check is green without an app" make -C "$kern" check
+check "kern: make check says what it did not do" output_contains 'no app to check yet' make -C "$kern" check
+check "kern: make check ends with green" output_contains 'make check: green' make -C "$kern" check
+check "solo: check-syntax in make help" output_contains check-syntax make -C "$solo" help
 check "solo: AGENTS.md noemt make finish" grep -q 'make finish' "$solo/AGENTS.md"
 check "solo: AGENTS.md noemt make spec" grep -q 'make spec' "$solo/AGENTS.md"
 check "solo: BACKLOG is an index (no essay role)" grep -qE 'Index|index' "$solo/docs/work/BACKLOG.md"
@@ -74,6 +104,16 @@ check "solo: lege vaste map houdt .gitkeep" test -f "$solo/data/interim/.gitkeep
 check "solo: help toont de app-targets" output_contains check-web make -C "$solo" help
 check "solo: help toont check-native" output_contains check-native make -C "$solo" help
 check "solo: help toont check-native-c" output_contains check-native-c make -C "$solo" help
+# One app that checks itself: check goes through the app path and ends green.
+# apps/web: a stack's app folder, the shape every real app has (apps/<app>/app.mk).
+# An app.mk directly under apps/ is not picked up by the root Makefile (apps/*/app.mk).
+withapp="$work/withapp"
+mkdir -p "$withapp/apps/web"
+bash kit/new-project.sh "$withapp" --no-git >/dev/null
+printf 'CHECK += check-app\ncheck-app:\n\t@true\n' >"$withapp/apps/web/app.mk"
+withapp_output="$(make -C "$withapp" check 2>&1 || true)"
+check "app: make check with an app ends with green" grep -F 'make check: green' <<<"$withapp_output"
+refute "app: make check with an app drops the no-app note" grep -F 'no app to check yet' <<<"$withapp_output"
 check "solo: native Cargo.toml aanwezig" test -f "$solo/apps/native/Cargo.toml"
 check "solo: native-c add.c aanwezig" test -f "$solo/apps/native-c/src/add.c"
 check "solo: native-check groen" make -C "$solo" native-check
@@ -119,9 +159,12 @@ check "solo: digest-check groen" make -C "$solo" digest-check
 check "solo: digest-reminder draait" make -C "$solo" digest-reminder
 refute "solo: digest-fetch fails without SOURCES" make -C "$solo" digest-fetch
 check "solo: SOURCES for offline fetch" cp "$solo/docs/research/digest/SOURCES.example.md" "$solo/docs/research/digest/SOURCES.md"
-check "solo: digest-fetch dry-run" env DIGEST_DRY_RUN=1 make -C "$solo" digest-fetch
-check "solo: digest-fetch fixture" env DIGEST_FIXTURE="$solo/docs/research/digest/fixtures/example.rss" make -C "$solo" digest-fetch
-check "solo: digest-propose groen" make -C "$solo" digest-propose
+run_check "solo: digest-fetch dry-run" env DIGEST_DRY_RUN=1 make -C "$solo" digest-fetch
+# A relative path: make runs the recipe with cwd = the project, so an absolute
+# path would point back here through the repo root (exactly what digest-fetch did:
+# "DIGEST_FIXTURE does not exist: tmp/.../solo/..." traced the cwd).
+run_check "solo: digest-fetch fixture" env DIGEST_FIXTURE="docs/research/digest/fixtures/example.rss" make -C "$solo" digest-fetch
+run_check "solo: digest-propose groen" make -C "$solo" digest-propose
 check "solo: proposal draft bestaat" test -f "$solo/docs/research/digest/proposals/$(date +%F)-draft.md"
 refute "solo: propose does not touch radar.md" grep -q 'Fixture Tool Alpha' "$solo/docs/research/radar.md"
 check "team: digest.yml aanwezig" test -f "$team/.github/workflows/digest.yml"

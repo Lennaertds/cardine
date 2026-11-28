@@ -30,7 +30,7 @@ PORTS :=
 -include $(sort $(wildcard apps/*/app.mk))
 -include local.mk
 
-.PHONY: help setup env doctor dev up down logs status check check-full links smoke fmt build \
+.PHONY: help setup env doctor dev up down logs status check check-full check-syntax links smoke fmt build \
 	    data seed db-reset adr spec log meeting experiment docs-health clean \
 	    container-setup context finish env-status index jarvis-check \
 	    security-scan security-scan-quick obs-up obs-down obs-status \
@@ -116,9 +116,23 @@ status: ## containers, and which app ports are taken
 	done
 
 ##@ Checking
+# Without an app there is nothing to lint or test. check is then still green when
+# links and Makefiles are fine, so the first commit is not a false red; it says
+# what it did not do, so an empty project never looks "fully checked".
 check: links $(CHECK) ## lint, types and unit tests of every app, plus dead links; must be green
-	@test -n "$(strip $(CHECK))" || { echo "make check does not check any app yet. Copy a stack from the kit or add to CHECK." >&2; exit 1; }
+	@if [ -z "$(strip $(CHECK))" ]; then \
+	  echo "make check: green, but no app to check yet — links$(if $(strip $(CHECK_FULL)), and Makefile syntax,) only." >&2; \
+	  echo "  Add the first app (a stack from the kit, step 3 of the new-project guide);" >&2; \
+	  echo "  from then on check also runs lint, types and tests per app." >&2; \
+	  if [ -n "$(strip $(CHECK_FULL))" ]; then $(MAKE) --no-print-directory check-syntax; fi; \
+	fi
 	@echo "make check: green"
+
+check-syntax: ## Makefiles parse (dry run of every CHECK target); part of check while there is no app
+	@for t in $(sort $(CHECK) $(CHECK_FULL)); do \
+	  if $(MAKE) --no-print-directory -n "$$t" >/dev/null 2>&1; then echo "ok    $$t"; \
+	  else $(MAKE) --no-print-directory -n "$$t" >/dev/null || exit 1; fi; \
+	done
 
 check-full: check deps-audit native-bindings-strict $(CHECK_FULL) ## check + deps-audit + native STRICT + CHECK_FULL
 

@@ -18,7 +18,7 @@
    ```bash
    cd ~/code/<project>
    make            # lists all targets, grouped
-   make check      # fails: "make check does not check any app yet" (that is right)
+   make check      # green, and says: "no app to check yet — links only" (right: apps come in step 3)
    make doctor     # which tools are missing
    ```
 
@@ -40,4 +40,4 @@
 
 - **Do not move or rename anything.** A name you do not like, you change in the standard ([standard](../standard/INDEX.md#changing-the-standard)), not in one project.
 - **No extra folders "for later".** The place is fixed, even if the folder does not exist yet.
-- The script refuses a target folder inside the kit itself, and never overwrites anything. Running it again with extra modules is safe.
+- The script refuses a target folder inside the kit itself, and never overwrites anything. Running it again with extra modules is safe. A file that is already there appears once, as `!` when kern and team both ship it (README.md, AGENTS.md: the versions are the same) or as `=` under "yours" when it was already yours.

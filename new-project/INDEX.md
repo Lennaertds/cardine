@@ -23,7 +23,7 @@ In doubt about a module, leave it out. The place is fixed anyway ([skelet](../st
 
 | Step | When | Time | Done when |
 |------|------|------|-----------|
-| [1. Copy the kit](1-copy-the-kit.md) | day 0 | 10 min | `make help` works; `make check` fails with "does not check any app yet" |
+| [1. Copy the kit](1-copy-the-kit.md) | day 0 | 10 min | `make help` works; `make check` is green and says "no app to check yet" |
 | [2. Context and boundaries](2-context-and-boundaries.md) | day 0, before code | 1 hour | CONTEXT, RULES, GLOSSARY filled in; container diagram; first ADRs |
 | [3. Apps and feedback loop](3-apps-and-feedback-loop.md) | day 1 | 1–2 hours | every app generated, `make check` green with one real test |
 | [4. Agent](4-agent.md) | day 1 | 30 min | `AGENTS.md` and the map are right; a fresh agent passes the test |

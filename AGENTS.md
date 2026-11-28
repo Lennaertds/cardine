@@ -51,6 +51,7 @@ All commands (incl. opt-in `security-scan*`, `obs-*`, `perf-*`, `deps-audit`, `p
 - **New kit file:** the right layer, with `{{PROJECT}}`, `<…>` and `<!-- als: <key>` … `-->`, plus a row in `kit/README.md` and a guide in `sjablonen/`.
 - **Shape:** tabs in `Makefile`/`*.mk`. Every doc starts with `# Title`, `> **Role:**` and `> **Not here:**`. **Language: English** — docs, comments, CLI help and error messages ([ADR 0018](docs/decisions/0018-english-is-the-only-project-language.md)); `bron/` stays Dutch. Principles as `P1`–`P28`, sources as `§n`.
 - **P28 — mandatory:** a deliberately incomplete delivery in `kit/` or `standard/` gets a section `## Deliberately later` in the affected architecture doc (table: extension · why later · ask when).
+- **Focus on the prompt:** only do what is asked for, don't keep digging without asking and giving a status update.
 
 ### Kind of task
 
