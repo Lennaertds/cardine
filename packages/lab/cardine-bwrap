@@ -326,6 +326,34 @@ if [[ "${CARDINE_BWRAP_WIDE:-0}" == 1 ]]; then
   done
 fi
 
+# Cardine single profile (specs/cardine-profile.md). The write surface is the
+# caller's workspace bind (dsh mounts ~/Documents via --bind); on top of that a
+# fixed ro surface (.dsh, .config, .jarvis) and two rw home dirs (.local, go).
+# Exclusive with wide mode: two different write surfaces must not combine.
+if [[ -n "${CARDINE_BWRAP_PROFILE:-}" ]]; then
+  if [[ "${CARDINE_BWRAP_PROFILE}" != "cardine" ]]; then
+    echo "bwrap: onbekende CARDINE_BWRAP_PROFILE '${CARDINE_BWRAP_PROFILE}' (verwacht: cardine)" >&2
+    exit 1
+  fi
+  if [[ "${CARDINE_BWRAP_WIDE:-0}" == 1 ]]; then
+    echo "bwrap: CARDINE_BWRAP_PROFILE en CARDINE_BWRAP_WIDE sluiten elkaar uit" >&2
+    exit 1
+  fi
+  # rw home dirs — applied with the rw binds, before the ro block.
+  for p in "${HOME_DIR}/.local" "${HOME_DIR}/go"; do
+    [[ -e "$p" ]] || continue
+    add_dirs "${p%/*}"
+    args+=(--bind "$p" "$p")
+  done
+  # ro surfaces, whole dirs; the two secrets then re-masked to empty.
+  [[ -d "${HOME_DIR}/.dsh" ]]    && ro_binds+=("${HOME_DIR}/.dsh" "${HOME_DIR}/.dsh")
+  [[ -d "${HOME_DIR}/.config" ]] && ro_binds+=("${HOME_DIR}/.config" "${HOME_DIR}/.config")
+  [[ -f "${HOME_DIR}/.dsh/.env" ]]            && ro_binds+=("$mask_file" "${HOME_DIR}/.dsh/.env")
+  [[ -f "${HOME_DIR}/.config/gh/hosts.yml" ]] && ro_binds+=("$mask_file" "${HOME_DIR}/.config/gh/hosts.yml")
+  # ~/.jarvis is already bound ro by the default flow (lines 175-177).
+fi
+
+
 # Caller-supplied read-only mounts — MUST stay last.
 #
 # The last mount wins. Any rw bind added after this block silently makes these

@@ -18,22 +18,27 @@ BWRAP="$LAB_DIR/cardine-bwrap"
 DSH_HOME_DIR="${DSH_HOME:-$HOME/.dsh}"
 PROJECT_DIR="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 
-# Find the profile that owns this project, same logic as cardine-speed.sh
+# Find the profile that owns this project, same logic as cardine-speed.sh. The
+# cardine profile (specs/cardine-profile.md) sets workspaceRoot to ~/Documents,
+# an ANCESTOR of each repo it opens, so match "project is under the root" — an
+# exact match was enough back when each profile rooted at the repo itself.
 PROFILE=""
 for p in "$DSH_HOME_DIR"/profiles/*/cordis.patch.yml; do
   [[ -f "$p" ]] || continue
-  if [[ "$(awk '/^ *workspaceRoot:/{sub(/^ *workspaceRoot: */,""); print; exit}' "$p")" = "$PROJECT_DIR" ]]; then
+  root="$(awk '/^ *workspaceRoot:/{sub(/^ *workspaceRoot: */,""); print; exit}' "$p")"
+  root="${root%/}/"
+  if [[ "${PROJECT_DIR%/}/" == "$root"* ]]; then
     PROFILE="$p"
     break
   fi
 done
-# Fallback: use the active DSH_PROFILE env var, or default to acp
+# Fallback: the active DSH_PROFILE env var, then the single cardine profile.
 if [[ -z "$PROFILE" && -n "${DSH_PROFILE:-}" ]]; then
   PROFILE="$DSH_HOME_DIR/profiles/$DSH_PROFILE/cordis.patch.yml"
   [[ -f "$PROFILE" ]] || PROFILE=""
 fi
 if [[ -z "$PROFILE" ]]; then
-  PROFILE="${DSH_HOME:-$HOME/.dsh}/profiles/acp/cordis.patch.yml"
+  PROFILE="$DSH_HOME_DIR/profiles/cardine/cordis.patch.yml"
 fi
 
 fails=0
@@ -136,8 +141,17 @@ echo "check-sandbox: installed profile"
 if [[ -f "$PROFILE" ]]; then
   live_ok=1
   grep -q 'policy: never' "$PROFILE" || live_ok=0
-  grep -q 'write: false' "$PROFILE" || live_ok=0
-  grep -q 'edit: false' "$PROFILE" || live_ok=0
+  # The tool-fs knot has two valid styles: the old tight profile closes the
+  # tool (write:false, edit:false); the cardine profile opens it because
+  # cardine-bwrap is the write boundary (write:true, edit:true). Whichever
+  # style is installed, the knot must be internally consistent.
+  if grep -q 'write: false' "$PROFILE"; then
+    grep -q 'edit: false' "$PROFILE" || live_ok=0
+  elif grep -q 'write: true' "$PROFILE"; then
+    grep -q 'edit: true' "$PROFILE" || live_ok=0
+  else
+    live_ok=0
+  fi
   grep -q 'mode: workspace-write' "$PROFILE" || live_ok=0
   if grep -q 'process.cwd()' "$PROFILE"; then
     live_ok=0

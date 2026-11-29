@@ -12,7 +12,7 @@ set -euo pipefail
 LAB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CARDINE_DIR="$(cd "$LAB_DIR/../.." && pwd)"
 SECRETS_DIR="${HOME}/.secrets"
-PROFILE="${DSH_HOME:-$HOME/.dsh}/profiles/acp/cordis.patch.yml"
+PROFILE="${DSH_HOME:-$HOME/.dsh}/profiles/cardine/cordis.patch.yml"
 GUARD_DIR="$LAB_DIR/cardine-secrets-guard"
 
 fails=0
@@ -90,14 +90,20 @@ else
   bad "secrets-guard missing ($GUARD_DIR/index.js)"
 fi
 
-if [ -f "$PROFILE" ]; then
-  if grep -q 'cardine-secrets-guard' "$PROFILE"; then
-    ok "secrets-guard: registered in $PROFILE"
-  else
-    bad "secrets-guard: not registered in the DSH profile — run install-lab.sh"
-  fi
-else
+profile_name="$(basename "$(dirname "$PROFILE")")"
+if [ ! -f "$PROFILE" ]; then
   warn "DSH profile not found ($PROFILE) — cannot check registration"
+elif grep -q 'cardine-secrets-guard' "$PROFILE"; then
+  ok "secrets-guard: registered in $PROFILE"
+elif [ "$profile_name" = "cardine" ]; then
+  # specs/cardine-profile.md drops secrets-guard: its allowlist refuses
+  # everything outside the session cwd, contradicting the ~/Documents root.
+  # install-lab.sh removes the cardine-secrets-guard name line for cardine; the
+  # read boundary is the cage masks instead (proven below by the ~/.secrets
+  # unreachable check). Absence is expected here, not a broken install.
+  ok "secrets-guard: intentionally not registered in profile 'cardine' (specs/cardine-profile.md)"
+else
+  bad "secrets-guard: not registered in the DSH profile — run install-lab.sh"
 fi
 
 ###############################################################################
@@ -109,6 +115,7 @@ fi
 # Same reason as check-bwrap-secrets.sh: this measures the NARROW cage, so it
 # must not inherit CARDINE_BWRAP_WIDE from a (full) session it runs in.
 unset CARDINE_BWRAP_WIDE
+unset CARDINE_BWRAP_PROFILE
 if [ -x "$LAB_DIR/cardine-bwrap" ] && command -v bwrap >/dev/null; then
   if ! "$LAB_DIR/cardine-bwrap" -- /bin/true >/dev/null 2>&1; then
     warn "shell cage does not start here — ~/.secrets boundary not measurable"

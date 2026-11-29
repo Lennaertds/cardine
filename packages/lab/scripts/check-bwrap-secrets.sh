@@ -29,6 +29,11 @@ command -v bwrap >/dev/null || { echo "check-bwrap-secrets: bwrap missing — sk
 # script inherits CARDINE_BWRAP_WIDE=1, then fails on the point of that mode.
 # Pin it off: the wide path needs its own checks (ADR 0020).
 unset CARDINE_BWRAP_WIDE
+# The cardine profile (specs/cardine-profile.md) is a third cage variant. It
+# binds ~/.dsh ro with ~/.dsh/.env masked to an empty file, so the "not
+# readable" probes here would read the empty mask as if the secret leaked.
+# Pin it off too: this check measures the base narrow cage only.
+unset CARDINE_BWRAP_PROFILE
 
 tmp="$(mktemp -d)"
 host_only="${HOME}/.cardine-sandbox-probe.$$"

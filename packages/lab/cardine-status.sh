@@ -35,19 +35,22 @@ NODE_MIN_MINOR=9
 SELF="$(readlink -f "${BASH_SOURCE[0]}")"
 LAB_DIR="$(cd "$(dirname "${SELF}")" && pwd)"
 PROJECT_DIR="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
-# DSH_HOME wins, the way DSH itself finds the profile. With several profiles
-# (one per project, ADR on multi-project lab) the profile that owns this root is
-# the one DSH loads for it; without one, the default `acp`.
+# DSH_HOME wins, the way DSH itself finds the profile. The cardine profile
+# (specs/cardine-profile.md) sets workspaceRoot to ~/Documents, an ANCESTOR of
+# each repo it opens, so match "project is under the root". The single default
+# is `cardine`.
 DSH_HOME_DIR="${DSH_HOME:-${HOME}/.dsh}"
 DSH_PROFILE=""
 for p in "${DSH_HOME_DIR}"/profiles/*/cordis.patch.yml; do
   [ -f "$p" ] || continue
-  if [ "$(awk '/^ *workspaceRoot:/{sub(/^ *workspaceRoot: */,""); print; exit}' "$p")" = "$PROJECT_DIR" ]; then
+  root="$(awk '/^ *workspaceRoot:/{sub(/^ *workspaceRoot: */,""); print; exit}' "$p")"
+  root="${root%/}/"
+  if [[ "${PROJECT_DIR%/}/" == "$root"* ]]; then
     DSH_PROFILE="$p"
     break
   fi
 done
-[ -n "$DSH_PROFILE" ] || DSH_PROFILE="${DSH_HOME_DIR}/profiles/acp/cordis.patch.yml"
+[ -n "$DSH_PROFILE" ] || DSH_PROFILE="${DSH_HOME_DIR}/profiles/cardine/cordis.patch.yml"
 VERBOSE=false
 JSON=false
 FIX=false
@@ -127,7 +130,7 @@ header "0. Sandbox / bwrap"
 if $IN_SANDBOX; then
   pass "sandbox" "actief (DSH_SESSION_ID=${DSH_SESSION_ID:0:8}...)"
   # Check of ~/.dsh persistent is
-  if [ -d "${HOME}/.dsh" ] && [ -f "${HOME}/.dsh/profiles/acp/cordis.patch.yml" ]; then
+  if [ -d "${HOME}/.dsh" ] && [ -f "${HOME}/.dsh/profiles/cardine/cordis.patch.yml" ]; then
     pass "~/.dsh persistent" "profiel bereikbaar binnen sandbox"
   else
     warn "~/.dsh persistent" "not found — the bwrap mount does not work yet"
@@ -163,11 +166,13 @@ esac
 
 if [ -f "$DSH_PROFILE" ]; then
   if grep -q 'policy: never' "$DSH_PROFILE" \
-    && grep -q 'write: false' "$DSH_PROFILE" \
-    && grep -q 'edit: false' "$DSH_PROFILE" \
     && grep -q 'mode: workspace-write' "$DSH_PROFILE" \
     && ! grep -q 'process.cwd()' "$DSH_PROFILE"; then
-    pass "profiel" "workspace-write, approval never, write/edit uit"
+    if grep -q 'write: false' "$DSH_PROFILE" || grep -q 'write: true' "$DSH_PROFILE"; then
+      pass "profiel" "$(basename "$(dirname "$DSH_PROFILE")") — workspace-write, approval never"
+    else
+      warn "profile" "$DSH_PROFILE — tool-fs write knob missing"
+    fi
   else
     warn "profile" "differs from ADR 0017 — run install-lab.sh and restart DSH"
   fi
@@ -248,11 +253,11 @@ fi
 ###############################################################################
 # 4. DSH ACP-profiel
 ###############################################################################
-header "4. DSH ACP-profiel"
+header "4. DSH cardine-profiel"
 
 # DSH loads the profile from DSH_HOME, not necessarily ~/.dsh
 DSH_HOME_DIR="${DSH_HOME:-${HOME}/.dsh}"
-DSH_PROFILE_ACTUAL="${DSH_HOME_DIR}/profiles/acp/cordis.patch.yml"
+DSH_PROFILE_ACTUAL="${DSH_HOME_DIR}/profiles/cardine/cordis.patch.yml"
 
 # The runner path is a top-level "- /path/cardine-bwrap" line (4 spaces in the
 # generated file). An unanchored 'jarvis-server' also matches the mcp-jarvis
@@ -448,8 +453,8 @@ header "10. DSH integratietest (snel)"
 
 if [ -x "$DSH_BIN" ]; then
   echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' | \
-    "$DSH_BIN" --profile acp 2>&1 | head -5 | grep -q 'session/new' && \
-    pass "dsh integratietest" "DSH start correct op met --profile acp" || \
+    "$DSH_BIN" --profile cardine 2>&1 | head -5 | grep -q 'session/new' && \
+    pass "dsh integratietest" "DSH start correct op met --profile cardine" || \
     warn "dsh integration test" "could not start DSH briefly — check that the API key and config are right"
 else
   warn "dsh integration test" "skipped — DSH not available"

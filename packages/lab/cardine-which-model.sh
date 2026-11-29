@@ -19,22 +19,22 @@ DSH_ENV_FILE="${DSH_HOME_DIR}/.env"
 RENDERER="$LAB_DIR/cardine-which-model-render.py"
 
 # ── Profile detection ──────────────────────────────────────────────
-# ACP is the primary profile. A repo-specific profile (cardine, ra-taak)
-# may have extra models; we merge those in.
-ACP_PROFILE="$DSH_HOME_DIR/profiles/acp/cordis.patch.yml"
+# One profile: cardine (specs/cardine-profile.md) is the primary. It sets
+# workspaceRoot to ~/Documents, an ancestor of each repo it opens, so pick the
+# profile the project is under.
+ACP_PROFILE="$DSH_HOME_DIR/profiles/cardine/cordis.patch.yml"
 REPO_PROFILE=""
 for p in "$DSH_HOME_DIR"/profiles/*/cordis.patch.yml; do
   [[ -f "$p" ]] || continue
-  if [[ "$(awk '/^ *workspaceRoot:/{sub(/^ *workspaceRoot: */,""); print; exit}' "$p")" = "$PROJECT_DIR" ]]; then
+  root="$(awk '/^ *workspaceRoot:/{sub(/^ *workspaceRoot: */,""); print; exit}' "$p")"
+  root="${root%/}/"
+  if [[ "${PROJECT_DIR%/}/" == "$root"* ]]; then
     REPO_PROFILE="$p"
     break
   fi
 done
-PROFILE="$ACP_PROFILE"
+PROFILE="${REPO_PROFILE:-$ACP_PROFILE}"
 SECONDARY=""
-if [[ -n "$REPO_PROFILE" && "$REPO_PROFILE" != "$ACP_PROFILE" ]]; then
-  SECONDARY="$REPO_PROFILE"
-fi
 
 # ── API key ────────────────────────────────────────────────────────
 API_KEY=""

@@ -24,6 +24,12 @@ WRAP="$LAB_DIR/cardine-bwrap"
 command -v bwrap >/dev/null || { echo "check-bwrap-wide: bwrap missing — skipped"; exit 0; }
 [[ -x "$WRAP" ]] || { echo "check-bwrap-wide: $WRAP is not executable" >&2; exit 1; }
 
+# The cardine profile (specs/cardine-profile.md) is exclusive with wide mode:
+# cardine-bwrap refuses to combine CARDINE_BWRAP_PROFILE with CARDINE_BWRAP_WIDE.
+# First-party checks (from dsh-sandbox) must not be porous to the session's
+# profile: the wide cages here would never start. Pin the profile off.
+unset CARDINE_BWRAP_PROFILE
+
 fails=0
 warns=0
 ok() { echo "  ok    $1"; }

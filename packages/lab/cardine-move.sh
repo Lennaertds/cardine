@@ -7,7 +7,7 @@
 #   bash packages/lab/cardine-move.sh --fix --skip-index
 #   bash packages/lab/cardine-move.sh --profile bp  only that profile (no index)
 #
-# The profile (~/.dsh/profiles/acp/cordis.patch.yml) stores ABSOLUTE paths:
+# The profile (~/.dsh/profiles/cardine/cordis.patch.yml) stores ABSOLUTE paths:
 # workspaceRoot, mcp-jarvis.cwd, the runnerCommand, both plugin names. A moved
 # repo leaves DSH with "spawn .../cardine-bwrap ENOENT" and nothing else.
 #
@@ -31,15 +31,17 @@ if [ -n "${DSH_HOME:-}" ] && [ -d "${DSH_HOME}" ]; then
 else
   DSH_HOME_DIR="${HOME}/.dsh"
 fi
-DSH_PROFILE="${DSH_HOME_DIR}/profiles/acp/cordis.patch.yml"
+DSH_PROFILE="${DSH_HOME_DIR}/profiles/cardine/cordis.patch.yml"
 
 # The profile that owns this root: the one whose workspaceRoot is the git root.
 # Every other profile is someone else's project and is not touched.
 own_profile() {
-  local p
+  local p root
   for p in "${DSH_HOME_DIR}"/profiles/*/cordis.patch.yml; do
     [ -f "$p" ] || continue
-    [ "$(awk '/^ *workspaceRoot:/{sub(/^ *workspaceRoot: */,""); print; exit}' "$p")" = "$PROJECT_DIR" ] && { echo "$p"; return 0; }
+    root="$(awk '/^ *workspaceRoot:/{sub(/^ *workspaceRoot: */,""); print; exit}' "$p")"
+    root="${root%/}/"
+    [[ "${PROJECT_DIR%/}/" == "$root"* ]] && { echo "$p"; return 0; }
   done
   return 1
 }
