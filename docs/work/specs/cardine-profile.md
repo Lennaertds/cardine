@@ -18,13 +18,14 @@ The agent opens one folder per task; jarvis indexes per repo as before. `AGENTS.
 | `~/.config` | ro, `gh/hosts.yml` masked | read Zed settings; the GitHub token stays sealed |
 | `~/.jarvis` | ro | index and registry, read for context |
 | `~/.local`, `~/go` | **rw** | `pip install --user`, `go get` |
-| `~/.gitconfig` | **not mounted** | no identity → `git commit` impossible |
-| `~/.ssh`, `~/.npm` | **not mounted** | no auth, no shared npm cache (untrusted by policy) |
+| `~/.ssh` | **rw** | git push/pull over SSH: keys readable, `known_hosts` writable (no host prompt) |
+| `~/.gitconfig` | ro | git identity → `git commit` possible |
+| `~/.npm` | **not mounted** | no shared npm cache (untrusted by policy) |
 | `/usr`, `/lib*`, `/bin` | ro | run things |
 | `/etc` | tmpfs per cage | as today; not a boundary |
 | network | host | full, as today |
 
-**"Git read only" is enforced by absence, not by a rule:** `git log/diff/show/status/blame` read `.git` inside `~/Documents`; `git commit` fails with *"Author identity unknown"*; `git push/pull` fail with no credentials. No `AGENTS.md` sentence is doing that work.
+**Git is open by design (user request 2026-11-30):** the cage mounts `~/.gitconfig` ro for identity and `~/.ssh` rw for SSH auth, so commit/push/pull work. This reversed the earlier *"git read only by absence"* design (no `~/.gitconfig` → `git commit` impossible; no `~/.ssh` → `git push/pull` credentials absent).
 
 ## Profile knobs
 

@@ -13,15 +13,16 @@
 | `make: *** No rule to make target 'check'` | The slice check runs `make check` in a directory without a Makefile. |
 | `rm: cannot remove '…/.venv/…/cacert.pem': Device or resource busy` | Fixed in cardine-lab 0.5.4: the cage masked a file inside the venv. See [§ 1d](#1d-a-venv-breaks-delete-fails-device-or-resource-busy). |
 | venv / pip keeps "breaking", recreating never helps | Same cause. Do not rebuild the venv; update `cardine-bwrap`. See [§ 1d](#1d-a-venv-breaks-delete-fails-device-or-resource-busy). |
+| `fatal: could not open '/dev/null'` (when running `git`) | Fixed 2026-11-30: a bare `--dev /dev` mknod's the device nodes as `nobody` under `--unshare-user`. Rebind them from the host. See [§ 7](#7-git-fails-with-could-not-open-dev-null); then restart DSH. |
 
 ## 1. cardine-bwrap not found (ENOENT)
 
-This is the most common cause. The DSH profile (`~/.dsh/profiles/acp/cordis.patch.yml`) points to an **absolute path** for the bwrap runner. If that path is wrong, DSH cannot start the sandbox.
+This is the most common cause. The DSH profile (`~/.dsh/profiles/cardine/cordis.patch.yml`) points to an **absolute path** for the bwrap runner. If that path is wrong, DSH cannot start the sandbox.
 
 ### Check
 
 ```bash
-grep 'cardine-bwrap' ~/.dsh/profiles/acp/cordis.patch.yml
+grep 'cardine-bwrap' ~/.dsh/profiles/cardine/cordis.patch.yml
 ```
 
 **Expected:** a line like:
@@ -210,7 +211,7 @@ through `cardine-bwrap`. That means:
 `DSH_PERMISSION_MODE=danger-full-access` bypasses that boundary. The lab profile
 does not set it, and should not.
 
-The settings live in `~/.dsh/profiles/acp/cordis.patch.yml`:
+The settings live in `~/.dsh/profiles/cardine/cordis.patch.yml`:
 
 ```yaml
 - id: sandbox-policy
@@ -266,7 +267,7 @@ args=(
 In addition, `cardine-bwrap` makes sure `~/.dsh/` exists before bwrap starts (otherwise `--bind` fails):
 
 ```bash
-mkdir -p "${HOME_DIR}/.dsh" "${HOME_DIR}/.dsh/profiles" "${HOME_DIR}/.dsh/profiles/acp"
+mkdir -p "${HOME_DIR}/.dsh" "${HOME_DIR}/.dsh/profiles" "${HOME_DIR}/.dsh/profiles/cardine"
 ```
 
 ### Verify
@@ -286,10 +287,43 @@ The DSH profile is **loaded once, when an agent session starts** (in Zed). Chang
 
 ```bash
 # Dump the current DSH config
-dsh --profile acp --dump-config 2>&1 | grep -A5 'sandbox-policy\|approval\|bwrap'
+dsh --profile cardine --dump-config 2>&1 | grep -A5 'sandbox-policy\|approval\|bwrap'
 ```
 
 If the output does not match what is in `cordis.patch.yml`: start a new DeepSeek Harness thread in Zed.
+
+## 7. Git fails with "could not open /dev/null"
+
+### Symptom
+
+`git status`, `git diff` or `git commit` fail with:
+
+```
+fatal: could not open '/dev/null' for reading and writing: Permission denied
+```
+
+`head -c 4 /dev/urandom`, `python -c 'import os; os.urandom(4)'` and any `2>/dev/null`
+redirect also fail. This is **not a git problem** — every character device in the
+cage is unusable.
+
+### Cause
+
+`cardine-bwrap` sets up `/dev` with `--dev /dev`, which `mknod`'s the device nodes
+inside the new **user namespace**. There the freshly created nodes are owned by the
+unmapped overflow uid/gid (`nobody:65534`), so opening them fails with `Permission
+denied`.
+
+### Fix
+
+`cardine-bwrap` now re-binds the real host device nodes over the unusable ones:
+`--dev-bind-try` for `/dev/null`, `/dev/zero`, `/dev/full`, `/dev/random`,
+`/dev/urandom` and `/dev/tty` (bwrap resolves each source on the host side). A bare
+`--dev` still gives `/dev/pts`, `/dev/shm`, `/dev/mqueue` and `/dev/hugepages`.
+
+### After the fix
+
+Restart the runner so a fresh cage is built (`pkill -f "bin/dsh"`, then a new Zed
+thread). The gate that proves `/dev/null` works lives in `check-sandbox.sh`.
 
 ## See also
 

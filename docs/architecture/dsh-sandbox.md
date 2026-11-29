@@ -80,7 +80,8 @@ Tools run in the **dsh host process**; only the shell route goes through the run
 | `/tmp` | bound to a private host dir, cleaned on exit |
 | workspace | `--bind`, so a write lands on the host immediately |
 | `~/.dsh/profiles` | read-only |
-| `~/.ssh`, `~/.secrets`, `~/.aws`, `~/Documents` outside the workspace | **not mounted at all** |
+| `~/.ssh`, `~/.secrets`, `~/.aws`, `~/Documents` outside the workspace | **not mounted at all** (§ the `cardine` profile re-opens `~/.ssh` rw and `~/.gitconfig` ro — git doors, 2026-11-30) |
+| ordinary `/dev/*` device nodes | `--dev /dev` then **re-bound from the host** (a bare `--dev` in the user namespace mknod's them as `nobody`) |
 | `.env`, `*.pem`, `id_*` inside the workspace | masked with a read-only empty file (skipped in `.venv`, `node_modules`, `site-packages`: pip unlinks before writing, and a mask breaks `rm -rf .venv`) |
 
 **Wide mode** (`CARDINE_BWRAP_WIDE=1`, ADR 0020): bind all of `$HOME` read-write, then re-bind `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.netrc`, `~/.docker/config.json`, `~/.dsh/.env` **read-only on top**. Read everything, write `$HOME`, write no secret, write nothing outside `$HOME`.

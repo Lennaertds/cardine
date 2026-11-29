@@ -41,10 +41,10 @@ ls ~/.jarvis/bin/scip ~/.jarvis/bin/scip-python
 
 ---
 
-## 3. DSH ACP profile
+## 3. DSH profile
 
 ```bash
-ls -la ~/.dsh/profiles/acp/cordis.patch.yml
+ls -la ~/.dsh/profiles/cardine/cordis.patch.yml
 ```
 
 > **Expected:** the file exists. It contains the DeepInfra provider, the jarvis MCP insert, the sandbox policy (workspace-write + bwrap) and the slice check.
@@ -70,7 +70,7 @@ cat ~/.config/zed/settings.json | grep -A 10 "DeepSeek Harness"
 
 > **Expected:** a `"DeepSeek Harness"` block with:
 > - `"command": "dsh"` or the full path to `dsh`
-> - `"args": ["--profile", "acp"]`
+> - `"args": ["--profile", "cardine"]`
 > - `"env"` with a `PATH` containing `~/.jarvis/bin` and `~/.local/bin`
 
 ---
@@ -102,7 +102,7 @@ jarvis get-index-status "$(pwd)"
 ## 8. Quick integration test — start DSH briefly
 
 ```bash
-echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' | dsh --profile acp 2>&1 | head -20
+echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' | dsh --profile cardine 2>&1 | head -20
 ```
 
 > **Expected:** an initialize result + `session/new`. If jarvis MCP mounts correctly, you also see `ListToolsRequest`.
@@ -118,9 +118,9 @@ echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' | dsh --profil
 | `jarvis` | `~/.local/bin/jarvis` | CLI for indexing/status |
 | Zoekt binaries | `~/.jarvis/bin/zoekt-*` | Code search engine |
 | SCIP binary | `~/.jarvis/bin/scip` | Code intelligence indexer |
-| DSH profile | `~/.dsh/profiles/acp/cordis.patch.yml` | Provider + MCP + workspace-write + approval never |
+| DSH profile | `~/.dsh/profiles/cardine/cordis.patch.yml` | Provider + MCP + workspace-write + approval never |
 | API key | `~/.dsh/.env` | `DEEPSEEK_API_KEY=sk-...` |
-| Zed settings | `~/.config/zed/settings.json` | Starts DSH with `--profile acp` |
+| Zed settings | `~/.config/zed/settings.json` | Starts DSH with `--profile cardine` |
 
 ## Recovery
 

@@ -19,6 +19,8 @@
 - Do not rewrite `bron/bronnen.md` or the snapshots in `bron/` (only add).
 - Do not commit or push unless asked.
 - No new folder at the root or in `docs/` without asking.
+- Do not delete, move, or rewrite a file the user attached or named. If `make check` is red because of that file, say so and stop. Do not make the check green by removing it.
+- Do not write chain-of-thought, session transcripts, or working notes into the repo, including `docs/work/specs/`.
 - Do not call `mcp__jarvis__indexRepo` (breaks in the bwrap sandbox and leaves stale `.lock` files); if the index is missing, ask the user to run `make index`.
 - **`bron/pdfs/` is not in git** (166 MB, see [bron/pdfs/README.md](bron/pdfs/README.md)). Never `git add` that folder.
 
@@ -56,6 +58,8 @@ All commands (incl. opt-in `security-scan*`, `obs-*`, `perf-*`, `deps-audit`, `p
 **Straight to the target file** — no browsing. Open `<folder>/INDEX.md` only if the exact file is unknown: `standard/` (rules), `kit/` (files, map: `kit/README.md`), `sjablonen/` (fill-in guides), `new-project/`, `existing-project/`, `measurement/`, `bron/` (knowledge), `packages/` (lab and structure), `docs/`.
 
 **Do exactly what the prompt says** — no more, no less. If the prompt says "add X to file Y", do that and stop. Do not ask "should I also Z?" unless X breaks without Z. Do not research the architecture, read related docs, or explore unless the prompt explicitly says "investigate" or "design".
+
+**Conclude, then stop.** Six tool calls on the same question is the limit. A failed tool (sandbox, `/dev/null`, a path outside this repo) is a result, not a reason to open a new search. Then reply in four lines: cause, what changed, what you could not do, one next step for the user. No further hypothesis in that turn.
 
 **Three-place rule** applies only when the prompt specifically asks for kit work: a change to the standard touches `standard/<topic>.md`, the `kit/` file and `sjablonen/<topic>.md`. Start with `make trio s=<topic>` and update them together.
 

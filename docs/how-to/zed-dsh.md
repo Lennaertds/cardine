@@ -1,6 +1,6 @@
 # How-to — Zed + DeepSeek Harness
 
-> **Role:** turn on the lab path: upstream Zed, pinned `dsh --profile acp`, API key locally.
+> **Role:** turn on the lab path: upstream Zed, pinned `dsh --profile cardine`, API key locally.
 > **Not here:** the decision ([ADR 0003](../decisions/0003-the-agent-loop-is-upstream-deepseek-harness-pinned-as-a-dsh-profile-acp-without-fork.md), [ADR 0008](../decisions/0008-the-coding-model-is-deepseek-flash-and-claude-is-the-second-provider.md)); the other agent paths ([PRODUCT.md](../product/PRODUCT.md)).
 
 ## Quick path (new machine)
@@ -23,7 +23,7 @@ The script in `packages/lab/install-lab.sh`:
 2. **Node ≥ 24.9** — if pacman has an older version, the script tries `fnm`, `nvm` or `n` when installed.
 3. **jarvis-server** — via `uv tool install --python 3.13 jarvis-mcp`, then `setup.sh --only zoekt --only scip` for Zoekt/SCIP (builds Rust and Go binaries). If `setup.sh` is missing from the package, the script builds Zoekt, SCIP and scip-python itself into `~/.jarvis/bin`.
 4. **DeepSeek Harness** (`@deepseek-ai/dsh@0.2.2-rc.1`) via npm when that version is not present yet.
-5. **DSH ACP profile** in `~/.dsh/profiles/acp/cordis.patch.yml` with the DeepInfra provider, jarvis MCP, sandbox policy and slice check.
+5. **DSH profile** in `~/.dsh/profiles/cardine/cordis.patch.yml` with the DeepInfra provider, jarvis MCP, sandbox policy and slice check.
 6. **Zed configuration** in `~/.config/zed/settings.json` (JSONC-safe, keeps existing settings).
 7. **Credentials** in `~/.dsh/.env` with `DEEPSEEK_API_KEY=` (chmod 600) — never overwrites an existing key.
 8. Ends with a clear note that all that remains is filling in your DeepInfra API key.
@@ -69,7 +69,7 @@ Put one line in it: `DEEPSEEK_API_KEY=` followed by your DeepInfra API key. A pr
 
 ### DeepInfra provider
 
-The ACP profile in `~/.dsh/profiles/acp/cordis.patch.yml` configures DeepInfra as the LLM provider:
+The `cardine` profile in `~/.dsh/profiles/cardine/cordis.patch.yml` configures DeepInfra as the LLM provider:
 
 ```yaml
 llm-pi-ai:
@@ -95,7 +95,7 @@ on Zed's `PATH` by default. Add `PATH` explicitly under `env`:
 "DeepSeek Harness": {
   "type": "custom",
   "command": "dsh",
-  "args": ["--profile", "acp"],
+  "args": ["--profile", "cardine"],
   "env": {
     "PATH": "$HOME/.jarvis/bin:$HOME/.local/bin:/usr/bin:/bin"
   }
@@ -122,7 +122,7 @@ The model sees the tools as `mcp__jarvis__searchCode`, `mcp__jarvis__goToDefinit
 
 New threads run with `workspace-write` (the repo) and `approval: never` ([ADR 0017](../decisions/0017-the-agent-writes-in-the-cage-and-the-fs-write-tools-are-off.md)). There is no dialogue. `write`, `edit` and `apply_patch` are off; writing happens through the shell in the cage. A path outside the repo is not mounted. `DSH_PERMISSION_MODE=danger-full-access` bypasses that boundary; the lab profile does not set that variable.
 
-The shell goes through `packages/lab/cardine-bwrap`. It binds the workspace, so a write lands on the host immediately, and runs in a user namespace. The network stays open. `~/.ssh`, `~/.secrets` and `~/.dsh/.env` are not visible ([ADR 0007](../decisions/0007-tool-approval-is-a-workspace-allowlist-and-the-shell-runs-under-bwrap.md)).
+The shell goes through `packages/lab/cardine-bwrap`. It binds the workspace, so a write lands on the host immediately, and runs in a user namespace. The network stays open. `~/.secrets` and `~/.dsh/.env` are not visible; the `cardine` profile opens `~/.ssh` rw and `~/.gitconfig` ro for git, and `~/.dsh`/`~/.config` are read-only with the key/token masked ([ADR 0007](../decisions/0007-tool-approval-is-a-workspace-allowlist-and-the-shell-runs-under-bwrap.md)).
 
 ## make check
 
@@ -130,7 +130,7 @@ The shell goes through `packages/lab/cardine-bwrap`. It binds the workspace, so 
 
 ## Verification
 
-`dsh --profile acp` must exit with code 0 as soon as stdin closes. A fresh start that receives `initialize` and `session/new` makes jarvis log a `ListToolsRequest`. `searchCode` on `Project-Understanding` hits this repo. A dirty or just-written sentence is not in it until `jarvis index <path> --no-semantic` runs again.
+`dsh --profile cardine` must exit with code 0 as soon as stdin closes. A fresh start that receives `initialize` and `session/new` makes jarvis log a `ListToolsRequest`. `searchCode` on `Project-Understanding` hits this repo. A dirty or just-written sentence is not in it until `jarvis index <path> --no-semantic` runs again.
 
 > **Tip:** use `jarvis index "$(pwd)" --no-semantic` to index this repo.
 > `--no-semantic` prevents jarvis from downloading a multi-GB semantic model weight.

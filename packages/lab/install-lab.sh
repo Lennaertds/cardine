@@ -25,11 +25,10 @@ NODE_MIN_MINOR=9
 # point at the prefix — then workspaceRoot, cwd and the plugins would land there.
 REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 
-# One profile per project root. The default is `acp`; a second project (the
-# bachelorproef next to this repo) gets its own: install-lab.sh --profile bp
-# --name "Bachelorproef". The profile name is also the file name, so
-# `dsh --profile <name>` finds it.
-PROFILE_NAME="acp"
+# The cardine profile is the one and only default (2026-11-30). A project next
+# to this repo still gets its own: install-lab.sh --profile bp --name "bp". The
+# profile name is also the file name, so `dsh --profile <name>` finds it.
+PROFILE_NAME="cardine"
 DISPLAY_NAME=""
 PROFILE_ROOT=""          # cardine only: workspaceRoot + PATH base
 # --wide: the "full" setup (ADR 0020). The profile lifts the upstream limits
@@ -685,8 +684,8 @@ rm -f "$SHARED_MODELS_TMP"
 
 # The package.json beside the profile carries the lab as linked dependencies —
 # that is how the slice-check and the secrets guard load. A fresh profile needs
-# one; `pnpm install` in the profile dir links it (the acp profile is linked that
-# way). Without pnpm this cannot be done here; the status reports it.
+# one; `pnpm install` in the profile dir links it (the cardine profile is linked
+# that way). Without pnpm this cannot be done here; the status reports it.
 if [ ! -f "${DSH_PROFILE_DIR}/package.json" ]; then
     cat >"${DSH_PROFILE_DIR}/package.json" <<PKGEOF
 {
@@ -780,12 +779,12 @@ const PROFILE = process.env.INSTALL_PROFILE;
 const WIDE = process.env.INSTALL_WIDE === "1";
 const CARDINE = PROFILE === "cardine";
 // The wide and cardine setups are sibling servers, not replacements: same
-// files, different env. ("DeepSeek Harness" and "(full)" both run acp; the
-// cardine profile gets its own entry with the profile env.)
+// files, different env. cardine is the one default profile; a named side
+// profile gets a parenthesized server name with the profile env.
 const key = WIDE
     ? "DeepSeek Harness (full)"
     : CARDINE ? "DeepSeek Harness (cardine)"
-    : PROFILE === "acp" ? "DeepSeek Harness" : "DeepSeek Harness (" + PROFILE + ")";
+    : "DeepSeek Harness (" + PROFILE + ")";
 const existing = settings.agent_servers[key] || {};
 const env = { ...(existing.env || {}) };
 delete env.CARDINE_WORKSPACE;

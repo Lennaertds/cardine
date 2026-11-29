@@ -15,6 +15,8 @@
 #
 # Wat de kooi weigert: alles hierboven niet. In het bijzonder geen
 # ~/Documents buiten de workspace, ~/.ssh, ~/.secrets, ~/.aws, ~/.config.
+# Uitzondering: het cardine-profiel opent ~/.ssh rw en ~/.gitconfig ro (git
+# deuren, 2026-11-30) en ~/.dsh/~/.config/jarvis ro — zie onder.
 # .env/keys in de workspace zijn afgedekt met een read-only leeg bestand;
 # de host-inode van die bestanden blijft. In een dependency-boom
 # (.venv, venv, site-packages, node_modules) wordt niets afgedekt: een
@@ -168,6 +170,20 @@ args=(
   --setenv PATH "/usr/bin:/bin:${HOME_DIR}/.local/bin:${HOME_DIR}/.jarvis/bin"
   --setenv TMPDIR /tmp
 )
+
+# Under --unshare-user the character devices that --dev creates are owned by the
+# unmapped overflow uid/gid (nobody:65534), so opening /dev/null, /dev/urandom,
+# /dev/zero etc. fails with "Permission denied" (git fails with "could not open
+# '/dev/null'"; python's os.urandom and head /dev/urandom fail too). --dev still
+# gives us the /dev/pts, /dev/shm, /dev/mqueue and /dev/hugepages structure;
+# we then re-bind the real host device nodes over the unusable ones. bwrap
+# resolves each source path on the HOST side, before entering the namespace,
+# so these are the host's inodes. --dev-bind-try skips a missing source; /dev/ptmx
+# is intentionally absent — in the dev tmpfs it is a symlink to /dev/pts/ptmx,
+# and bwrap refuses to mount over a symlink destination.
+for dev in /dev/null /dev/zero /dev/full /dev/random /dev/urandom /dev/tty; do
+  args+=(--dev-bind-try "$dev" "$dev")
+done
 
 # Alleen mounten wat er is. Een ontbrekende map mag de kooi niet stil
 # voorbijgaan alsof hij wél afgeschermd is: we slaan de bind over, de map
@@ -345,9 +361,18 @@ if [[ -n "${CARDINE_BWRAP_PROFILE:-}" ]]; then
     add_dirs "${p%/*}"
     args+=(--bind "$p" "$p")
   done
+  # Git doors (user request 2026-11-30): ~/.ssh mounted rw so ssh can read the
+  # keys AND write known_hosts (push/pull without a host prompt); ~/.gitconfig
+  # mounted ro so git has an identity for commit. This reverses the old
+  # "git read-only by absence" design — see specs/cardine-profile.md.
+  if [[ -d "${HOME_DIR}/.ssh" ]]; then
+    add_dirs "${HOME_DIR}"
+    args+=(--bind "${HOME_DIR}/.ssh" "${HOME_DIR}/.ssh")
+  fi
   # ro surfaces, whole dirs; the two secrets then re-masked to empty.
   [[ -d "${HOME_DIR}/.dsh" ]]    && ro_binds+=("${HOME_DIR}/.dsh" "${HOME_DIR}/.dsh")
   [[ -d "${HOME_DIR}/.config" ]] && ro_binds+=("${HOME_DIR}/.config" "${HOME_DIR}/.config")
+  [[ -f "${HOME_DIR}/.gitconfig" ]]          && ro_binds+=("${HOME_DIR}/.gitconfig" "${HOME_DIR}/.gitconfig")
   [[ -f "${HOME_DIR}/.dsh/.env" ]]            && ro_binds+=("$mask_file" "${HOME_DIR}/.dsh/.env")
   [[ -f "${HOME_DIR}/.config/gh/hosts.yml" ]] && ro_binds+=("$mask_file" "${HOME_DIR}/.config/gh/hosts.yml")
   # ~/.jarvis is already bound ro by the default flow (lines 175-177).
