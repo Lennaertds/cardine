@@ -22,6 +22,7 @@
 
 - [ARCHITECTURE.md](architecture/ARCHITECTURE.md) — Containers, stack, dataflow, invariants, seams, hosting. Start here for "where is X". Not: PWA/auth catalogue → subsystems.
 - [security.md](architecture/security.md) — Personal data, secrets, auth principles, Strix. Extensions: `## Deliberately later`.
+- [dsh-sandbox.md](architecture/dsh-sandbox.md) — The four gates between an agent's action and the host (Zed → dsh profile → policy/tools → cardine-bwrap), how to tell which layer refused, and the gates that prove it. Start here before changing a profile or the cage.
 - [test_prompt.md](architecture/test_prompt.md) — Prompt to measure the Zed/DeepSeek cage in whichever repo is open.
 - [observability.md](architecture/observability.md) — Signals, LGTM, `make obs-*` (opt-in; only when the task mentions it).
 - [performance.md](architecture/performance.md) — Budgets, anti-patterns, `make bench` / `perf-check` (opt-in).

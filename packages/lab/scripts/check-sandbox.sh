@@ -49,6 +49,13 @@ else
   bad "shell cage (check-bwrap-secrets)"
 fi
 
+echo "check-sandbox: wide mode (ADR 0020)"
+if bash "$LAB_DIR/scripts/check-bwrap-wide.sh"; then
+  ok "wide mode: HOME open, secrets read-open and write-closed"
+else
+  bad "wide mode (check-bwrap-wide)"
+fi
+
 echo "check-sandbox: read boundary and repo secrets"
 if bash "$LAB_DIR/scripts/check-secrets.sh"; then
   ok "guard tests and no secret in git"
@@ -65,19 +72,35 @@ need() {
     bad "$label missing in install-lab.sh"
   fi
 }
-need "sandbox-policy workspace-write" "mode: workspace-write"
-need "approval never" "policy: never"
-need "tool-fs write off" "write: false"
-need "tool-fs edit off" "edit: false"
-need "tool-fs applyPatch off" "applyPatch: false"
+# The profile knobs are emitted through ${SANDBOX_MODE}/${APPROVAL_POLICY}/
+# ${TOOL_WRITE} so one generator produces both the tight and the wide profile.
+# Asserting the literal strings would only pass while the template was
+# hard-coded; assert both branches of the assignment instead.
+need "sandbox-policy default workspace-write" 'SANDBOX_MODE="workspace-write"'
+need "approval default never" 'APPROVAL_POLICY="never"'
+need "tool-fs default off" 'TOOL_WRITE="false"'
+need "wide branch danger-full-access" 'SANDBOX_MODE="danger-full-access"'
+need "wide branch approval ask" 'APPROVAL_POLICY="ask"'
+need "wide branch tool-fs on" 'TOOL_WRITE="true"'
+need "profile reads the sandbox knob" 'mode: ${SANDBOX_MODE}'
+need "profile reads the approval knob" 'policy: ${APPROVAL_POLICY}'
+need "profile reads the tool-fs knob" 'write: ${TOOL_WRITE}'
 need "workspaceRoot is the repo" 'workspaceRoot: ${REPO_ROOT}'
 if grep -q 'process.cwd()' "$INSTALL"; then
   bad "install-lab.sh still uses process.cwd()"
 else
   ok "no process.cwd() in the profile"
 fi
+# danger-full-access is allowed, but only in the wide setup: the mode lifts the
+# upstream limits in front of the shell, and CARDINE_BWRAP_WIDE=1 keeps the cage
+# as the runner. A profile that asks for danger-full-access WITHOUT the wide cage
+# is an unconfined shell and stays red (ADR 0020).
 if grep -q 'danger-full-access' "$INSTALL"; then
-  bad "install-lab.sh still sets danger-full-access"
+  if grep -q 'CARDINE_BWRAP_WIDE=1\|CARDINE_BWRAP_WIDE: "1"\|CARDINE_BWRAP_WIDE: 1' "$INSTALL"; then
+    ok "danger-full-access only with the wide cage"
+  else
+    bad "install-lab.sh sets danger-full-access without CARDINE_BWRAP_WIDE (unconfined shell)"
+  fi
 else
   ok "no danger-full-access in the profile"
 fi

@@ -31,6 +31,9 @@
 set -euo pipefail
 
 binds=()
+ro_binds=()
+ro_try=()
+bind_try=()
 declare -A workspaces=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -42,7 +45,19 @@ while [[ $# -gt 0 ]]; do
       binds+=("$2" "$3")
       shift 3
       ;;
-    --ro-bind|--ro-bind-try|--bind-try)
+    # These three used to be consumed and thrown away (shift 3, nothing
+    # stored): a caller asking for a read-only mount got no mount and no
+    # error. Store them and apply them last.
+    --ro-bind)
+      ro_binds+=("$2" "$3")
+      shift 3
+      ;;
+    --ro-bind-try)
+      ro_try+=("$2" "$3")
+      shift 3
+      ;;
+    --bind-try)
+      bind_try+=("$2" "$3")
       shift 3
       ;;
     --dev|--proc|--tmpfs)
@@ -55,7 +70,7 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     *)
-      echo "bwrap: cardine-bwrap begrijpt '$1' niet" >&2
+      echo "bwrap: cardine-bwrap does not understand '$1'" >&2
       exit 1
       ;;
   esac
@@ -83,6 +98,10 @@ MASK_SKIP_NAMES=(
 # De kooi moet geen achterdeur naar 'stoppen-met-begrenzen' erven.
 # DSH_PERMISSION_MODE=danger-full-access zet upstream sandbox en approval uit.
 unset DSH_PERMISSION_MODE CARDINE_BWRAP_ALLOW_SECRETS
+
+# Read by the chdir block before the wide bind is built; declare it here so
+# `set -u` cannot make it fatal.
+home_wide=0
 
 # ~/.dsh moet als ouder bestaan voordat we de geneste profiles-mount maken.
 mkdir -p "${HOME_DIR}/.dsh" 2>/dev/null || true
@@ -265,12 +284,82 @@ fi
 # nergens gebonden is (een kooi in een kooi, of een dsh die vanuit een andere
 # map start) geeft anders "Can't chdir" — de oude stilte werd een faal.
 if [[ "${PWD:-}" != / ]]; then
+  chdir_ok=0
   for mountpoint in "${!workspaces[@]}"; do
     inside="${mountpoint%/}/"
     if [[ "${PWD:-}/" == "$inside"* ]]; then
-      args+=(--chdir "$PWD")
+      chdir_ok=1
       break
     fi
+  done
+  if [[ "$chdir_ok" == 0 && "$home_wide" == 1 && "${PWD:-}/" == "${HOME_DIR%/}/"* ]]; then
+    chdir_ok=1
+  fi
+  if [[ "$chdir_ok" == 1 ]]; then
+    args+=(--chdir "$PWD")
+  fi
+fi
+
+# Wide mode (ADR 0020): everything under $HOME is rw, secrets stay ro.
+#
+# Order matters and is the whole design: the $HOME bind goes first, the secret
+# re-binds go AFTER every rw bind (see the ro block below). A --ro-bind that
+# precedes a later --bind is silently defeated — measured 2026-11-29: a ro
+# ~/.gitconfig followed by --bind ~ left the host file writable.
+WIDE_SECRETS=(
+  "${HOME_DIR}/.ssh"
+  "${HOME_DIR}/.gnupg"
+  "${HOME_DIR}/.aws"
+  "${HOME_DIR}/.netrc"
+  "${HOME_DIR}/.docker/config.json"
+  "${HOME_DIR}/.dsh/.env"
+)
+
+if [[ "${CARDINE_BWRAP_WIDE:-0}" == 1 ]]; then
+  add_dirs "${HOME_DIR}"
+  args+=(--bind "${HOME_DIR}" "${HOME_DIR}")
+  # Deliberately NOT in workspaces[]: that set drives the .env find, and a
+  # find over all of $HOME on every launch is seconds of work.
+  home_wide=1
+  for secret in "${WIDE_SECRETS[@]}"; do
+    [[ -e "$secret" ]] && ro_binds+=("$secret" "$secret")
+  done
+fi
+
+# Caller-supplied read-only mounts — MUST stay last.
+#
+# The last mount wins. Any rw bind added after this block silently makes these
+# writable again with a clean-looking mount table. Keep this after every rw
+# bind in the file.
+if [[ ${#ro_binds[@]} -gt 0 ]]; then
+  for ((i = 0; i < ${#ro_binds[@]}; i += 2)); do
+    src="${ro_binds[$i]}"
+    dest="${ro_binds[$((i + 1))]}"
+    if [[ ! -e "$src" ]]; then
+      echo "bwrap: --ro-bind source does not exist: $src" >&2
+      exit 1
+    fi
+    add_dirs "${dest%/*}"
+    args+=(--ro-bind "$src" "$dest")
+  done
+fi
+if [[ ${#ro_try[@]} -gt 0 ]]; then
+  for ((i = 0; i < ${#ro_try[@]}; i += 2)); do
+    src="${ro_try[$i]}"
+    dest="${ro_try[$((i + 1))]}"
+    [[ -e "$src" ]] || continue
+    add_dirs "${dest%/*}"
+    args+=(--ro-bind "$src" "$dest")
+  done
+fi
+if [[ ${#bind_try[@]} -gt 0 ]]; then
+  for ((i = 0; i < ${#bind_try[@]}; i += 2)); do
+    src="${bind_try[$i]}"
+    dest="${bind_try[$((i + 1))]}"
+    [[ -e "$src" ]] || continue
+    add_dirs "${dest%/*}"
+    args+=(--bind "$src" "$dest")
+    workspaces["$dest"]=1
   done
 fi
 

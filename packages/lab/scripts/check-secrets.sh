@@ -106,6 +106,9 @@ fi
 # Careful: "ls fails" alone is no proof — a cage that does not start also
 # fails. So first prove THAT the cage runs, and only then ~/.secrets.
 ###############################################################################
+# Same reason as check-bwrap-secrets.sh: this measures the NARROW cage, so it
+# must not inherit CARDINE_BWRAP_WIDE from a (full) session it runs in.
+unset CARDINE_BWRAP_WIDE
 if [ -x "$LAB_DIR/cardine-bwrap" ] && command -v bwrap >/dev/null; then
   if ! "$LAB_DIR/cardine-bwrap" -- /bin/true >/dev/null 2>&1; then
     warn "shell cage does not start here — ~/.secrets boundary not measurable"

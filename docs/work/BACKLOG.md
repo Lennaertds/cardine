@@ -25,7 +25,7 @@ Finished steps 0–8 (framework through session spine) are in [product/](../prod
 | 1 | [lab-and-structure-test-round](specs/lab-and-structure-test-round.md) | packages | Test and fix towards the next versions — prove it works first, extend only after that |
 | — | [lab-macos](specs/lab-macos.md) | packages | packages/lab/ working on macOS (Intel + Apple Silicon) |
 | — | [lab-other-linux](specs/lab-other-linux.md) | packages | extend packages/lab/ to Debian, Fedora, openSUSE |
-| — | [dsh-profile-cardine](specs/dsh-profile-cardine.md) | harness | Fourth Zed server: the lab cage on `cardine/` plus a system zone (`~/.dsh`, the DSH package, `~/.jarvis`) that is readable and asked-before-write. Steps 1-5 not built yet |
+| — | [cardine-profile](specs/cardine-profile.md) | harness | One `cardine` profile for every repo: cage root `~/Documents` (rw), `~/.dsh`/`~/.config`/`~/.jarvis` read-only, no `~/.gitconfig` so git is read-only by absence, no `~/.npm`. Replaces the four existing profiles (ADR 0020) |
 
 ## Later
 

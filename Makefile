@@ -168,6 +168,9 @@ sandbox-check: ## proof matrix of the cage: route × direction (packages/lab/scr
 sandbox-secrets: ## alias: the shell cage only (packages/lab/scripts/check-bwrap-secrets.sh)
 	@bash packages/lab/scripts/check-bwrap-secrets.sh
 
+sandbox-wide: ## wide mode of the cage: $HOME open, secrets read-open/write-closed (ADR 0020)
+	@bash packages/lab/scripts/check-bwrap-wide.sh
+
 secrets-check: ## alias: read boundary and repo secrets (packages/lab/scripts/check-secrets.sh)
 	@bash packages/lab/scripts/check-secrets.sh
 

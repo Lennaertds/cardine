@@ -23,6 +23,13 @@ WRAP="$LAB_DIR/cardine-bwrap"
 command -v bwrap >/dev/null || { echo "check-bwrap-secrets: bwrap missing — skipped"; exit 0; }
 [[ -x "$WRAP" ]] || { echo "check-bwrap-secrets: $WRAP is not executable" >&2; exit 1; }
 
+# This check is the proof for the NARROW cage: everything it measures (no
+# ~/.secrets, no .dsh/.env, no writes outside the workspace) is exactly what
+# wide mode opens on purpose. Run `make check` inside a (full) session and this
+# script inherits CARDINE_BWRAP_WIDE=1, then fails on the point of that mode.
+# Pin it off: the wide path needs its own checks (ADR 0020).
+unset CARDINE_BWRAP_WIDE
+
 tmp="$(mktemp -d)"
 host_only="${HOME}/.cardine-sandbox-probe.$$"
 trap 'rm -rf "$tmp"; rm -f "$host_only"' EXIT

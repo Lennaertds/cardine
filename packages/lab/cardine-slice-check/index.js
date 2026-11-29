@@ -39,17 +39,18 @@ function run(cwd) {
 function apply(ctx) {
   ctx.on("agent/turn-stopping", async ({ agent }) => {
     try {
-      // Determine CWD: the agent's cwd, or fall back to the cardine root
-      let cwd = agent.session?.header?.cwd;
-      if (typeof cwd !== "string" || cwd.length === 0) cwd = CARDINE_ROOT;
+      // The gate follows the session: run `make check` in the nearest
+      // directory that has a Makefile. A profile shared by several repos used
+      // to fall back to CARDINE_ROOT here, which ran this repo's check on
+      // another repo's files (both green and red were then meaningless).
+      // No Makefile anywhere above the session cwd = nothing to gate: skip.
+      const cwd = agent.session?.header?.cwd;
+      if (typeof cwd !== "string" || cwd.length === 0) return;
 
-      // Look for a Makefile — if the agent is in a non-cardine dir,
-      // use the cardine root.
       const mkDir = findMakefile(cwd);
-      if (!mkDir) cwd = CARDINE_ROOT;
-      else cwd = mkDir;
+      if (!mkDir) return;
 
-      const result = await run(cwd);
+      const result = await run(mkDir);
       if (result.code === 0) return;
 
       const count = steers.get(agent) ?? 0;
