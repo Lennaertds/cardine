@@ -172,6 +172,15 @@ if [[ -e "${jarvis_bin}" ]]; then
   args+=(--ro-bind "${jarvis_bin}" "${jarvis_bin}")
 fi
 
+# Docker-socket doorgeven (ADR 0007 past hier op aan). De kooi maakte de
+# socket nooit bereikbaar: /var/run en /run werden niet gemonteerd. Zonder
+# die socket kan de agent geen containers starten (docker compose up, een
+# mssql-container, docker info). Dit blok bindt de host-socket leesbaar in
+# als de daemon op de host draait. Gaat docker op de host niet op -> dan
+# wordt er niets gebonden en melden we dat duidelijk bij het openen, zodat
+# het geen stille "docker bestaat niet"-verwarring blijft (zie de sessie van
+# 2026-11-29). De daemon zelf draait altijd op de host (geen root zonder
+# rootlesskit in de kooi): dit is alleen de socket DOORGEVEN.
 declare -A made=()
 add_dirs() {
   local path="$1"
@@ -187,6 +196,23 @@ add_dirs() {
     fi
   done
 }
+
+DOCKER_SOCK="${DOCKER_SOCKET:-/var/run/docker.sock}"
+# /var/run is op de host een symlink naar /run; bind de echte inode.
+if [[ -L "$DOCKER_SOCK" ]]; then
+  real_sock="$(readlink -f "$DOCKER_SOCK")"
+  [[ -e "$real_sock" ]] && DOCKER_SOCK="$real_sock"
+fi
+if [[ -S "$DOCKER_SOCK" && -w "$DOCKER_SOCK" ]]; then
+  # Zorg dat de oudermap in de kooi bestaat (bwrap maakt geen tussendirs).
+  add_dirs "/var/run"
+  args+=(--ro-bind "$DOCKER_SOCK" "$DOCKER_SOCK")
+else
+  echo "cardine-bwrap: docker.sock bestaat/draait niet op de host ($DOCKER_SOCK)." >&2
+  echo "cardine-bwrap: start Docker op de host en probeer opnieuw, bv." >&2
+  echo "            sudo systemctl enable --now docker   # eenmalig, start bij boot" >&2
+  echo "            sudo usermod -aG docker \"$USER\"   # rechten op de socket" >&2
+fi
 
 if [[ ${#binds[@]} -gt 0 ]]; then
   for ((i = 0; i < ${#binds[@]}; i += 2)); do
