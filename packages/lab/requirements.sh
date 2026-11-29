@@ -109,7 +109,7 @@ check "uv "             "command -v uv"                      "$SUDO $PKG uv"
 check "jq "             "command -v jq"                      "$SUDO $PKG jq"
 check "make "           "command -v make"                    "$SUDO $PKG base-devel"
 check "bwrap "          "command -v bwrap"                   "$SUDO $PKG bubblewrap"
-check "go + cargo "     "command -v go >/dev/null 2>&1 && command -v cargo >/dev/null 2>&1" "$SUDO $PKG go base-devel"
+check "go + cargo "     "command -v go >/dev/null 2>&1 && command -v cargo >/dev/null 2>&1" "$SUDO $PKG go base-devel rust"
 check "zed / zeditor "  "command -v zed >/dev/null 2>&1 || command -v zeditor >/dev/null 2>&1" "$SUDO $PKG zed"
 
 # 2 toolchain layer -------------------------------------------------------------
