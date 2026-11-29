@@ -89,6 +89,13 @@ merge_models() {
     <(grep -E '^[[:space:]]+name: ' "$f" | sed 's/.*name: //' | tr -d '"') )
 }
 
+# The model/provider list no longer lives in the profiles: install-lab.sh moved
+# it to the shared patch (~/.dsh/shared/models.patch.yml) applied via --patch, so
+# a profile that follows ADR 0008 has no `- id: .../model` rows. Merge that
+# shared patch here too, or `make which-model` would list zero models.
+SHARED_MODELS="$DSH_HOME_DIR/shared/models.patch.yml"
+[[ -f "$SHARED_MODELS" ]] && merge_models "$SHARED_MODELS"
+
 merge_models "$PROFILE"
 if [[ -n "$SECONDARY" ]]; then
   merge_models "$SECONDARY"
