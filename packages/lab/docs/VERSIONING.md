@@ -82,8 +82,9 @@ package on its own tag.
 | `cardine-lab` | `packages/lab/CHANGELOG.md` |
 | `cardine-structure` | `packages/structure/CHANGELOG.md` |
 
-Current state (2026-11-28): meta 0.4.1, `@lennaertds/cardine-lab` 0.5.5,
-`@lennaertds/cardine-structure` 0.5.1.
+Current state (2026-11-30): meta 0.4.1, `@lennaertds/cardine-lab` 0.7.0,
+`cardine` (structure) 1.0.0. The old `@lennaertds/cardine-structure` 0.5.0 is
+being removed from npm.
 
 ## Staged publishing
 

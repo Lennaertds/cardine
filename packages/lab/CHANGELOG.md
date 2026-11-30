@@ -1,5 +1,50 @@
 # Changelog — cardine-lab
 
+## [0.7.0] — 2026-11-30
+
+### Breaking
+- **One `cardine` profile instead of four.** The separate `acp`, `cardine`,
+  `dep2-project-group-3` and `ra-taak` profiles are gone; every repo runs under
+  a single `cardine` profile rooted at `~/Documents` (workspace-write, never
+  danger-full-access). `install-lab.sh --profile cardine --root ~/Documents`
+  regenerates the profile; the stale profiles under `~/.dsh/profiles/` are
+  removed and Zed keeps one `DeepSeek Harness (cardine)` agent (the `(full)`,
+  `(acp)`, `(dep2-project-group-3)`, `(ra-taak)` entries are deleted). See
+  [specs/cardine-profile.md](../../docs/work/specs/cardine-profile.md).
+- **The cage is redesigned around `~/Documents`.** `cardine-bwrap` gets a
+  `--profile cardine` mode (`CARDINE_BWRAP_PROFILE=cardine`): `~/Documents`
+  rw, `~/.dsh`/`~/.config`/`~/.jarvis` ro with the `.env` and `gh/hosts.yml`
+  masks, `~/.local`/`~/go` rw. `~/.npm` is not mounted. `CARDINE_BWRAP_WIDE`
+  and the cardine profile mode are mutually exclusive — the wrapper refuses to
+  combine them.
+- **Git is open by design.** The cage mounts `~/.gitconfig` ro for identity and
+  `~/.ssh` rw for SSH auth, so commit/push/pull work from the agent shell.
+- **`secrets-guard` is dropped from the cardine profile.** Its allowlist
+  refuses everything outside the session cwd, which contradicts the
+  `~/Documents` root. The read boundary is the cage masks instead.
+
+### Changed
+- `cardine-bwrap` appends the profile mounts itself (`--ro-bind` for the
+  read-only paths, `--bind` for `.local` and `go`) instead of relying on the
+  caller; the wrapper no longer silently discards caller `--ro-bind`.
+- `check-bwrap-secrets.sh` and `check-bwrap-wide.sh` unset `CARDINE_BWRAP_WIDE`
+  and `CARDINE_BWRAP_PROFILE` before measuring the narrow cage, so a session
+  running inside a cardine cage measures itself correctly.
+- `check-bwrap-wide.sh` proves the nested wide cage really started by
+  comparing bwrap layer count strictly *increases* (a bare terminal is `0→1`,
+  an agent already inside a cardine cage is `3→4`); a failing cage leaves the
+  count unchanged so the gate still trips. A bare host shell with base layer
+  `0` is guarded with `|| true`.
+
+### Fixed
+- `cardine-status.sh` knows that `secrets-guard` absence in profile `cardine`
+  is expected, not a broken install.
+- `make check` is green from a fresh `(cardine)` agent shell: the four goal
+  probes (`~/Documents`, `~/.local`, `~/go`, `/dev/null`) pass and the
+  secret masks stay in place.
+
+[0.7.0]: https://github.com/Lennaertds/cardine/compare/lab-v0.6.0...lab-v0.7.0
+
 ## [0.5.5] — 2026-11-28
 
 ### Added
