@@ -6,8 +6,13 @@
 >
 > **Speed principle:** answer fast, code fast, do not dig deeper than the prompt asks.
 > If you need more info, ask 1 short question and wait.
-> **Output:** be short. No narration before a tool call, and never repeat the same
-> intent in prose instead of actually calling the tool. Just run it.
+> **Output:** be short. Every turn ends with a conclusion. No narration before a
+> tool call.
+>
+> **When blocked:** if this process cannot do the next step, finish the part of
+> the task that is still possible in the repo, then stop and ask the user for
+> that one step. Do not keep probing the same block. "Go on" waits for the
+> result; it does not reopen the search.
 
 ## Never
 
@@ -59,7 +64,7 @@ All commands (incl. opt-in `security-scan*`, `obs-*`, `perf-*`, `deps-audit`, `p
 
 **Do exactly what the prompt says** — no more, no less. If the prompt says "add X to file Y", do that and stop. Do not ask "should I also Z?" unless X breaks without Z. Do not research the architecture, read related docs, or explore unless the prompt explicitly says "investigate" or "design".
 
-**Conclude, then stop.** Six tool calls on the same question is the limit. A failed tool (sandbox, `/dev/null`, a path outside this repo) is a result, not a reason to open a new search. Then reply in four lines: cause, what changed, what you could not do, one next step for the user. No further hypothesis in that turn.
+**Conclude every turn.** State the cause once. End with what changed, what is blocked, and one next step. The same block a second time is the stop, not a new search.
 
 **Three-place rule** applies only when the prompt specifically asks for kit work: a change to the standard touches `standard/<topic>.md`, the `kit/` file and `sjablonen/<topic>.md`. Start with `make trio s=<topic>` and update them together.
 

@@ -20,7 +20,26 @@ set -euo pipefail
 
 LAB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WRAP="$LAB_DIR/cardine-bwrap"
-command -v bwrap >/dev/null || { echo "check-bwrap-secrets: bwrap missing — skipped"; exit 0; }
+
+# A redirection into a read-only /dev/null (in an unhappy cage the device node is
+# owned by the unmapped overflow uid and rejects writes) makes `command -v X
+# >/dev/null` return non-zero, so an existing bwrap would read as "missing" and the
+# whole check would skip. Discard into a writable sink instead; fall back to PWD,
+# then TMPDIR/-/tmp. `2>&1` (not `2>/dev/null`) is deliberate: stderr is dup'd to
+# the sink, never to a /dev/null that might not open.
+NULL_SINK=/dev/null
+for _n in "${PWD}" "${TMPDIR:-/tmp}"; do
+  [ -d "$_n" ] || continue
+  if : >"$_n/.dsh-null.$$" 2>&1; then
+    NULL_SINK="$_n/.dsh-null.$$"
+    break
+  fi
+done
+# NULL_SINK is cleaned by the script's main EXIT trap (set after $tmp exists).
+
+if ! command -v bwrap >"$NULL_SINK"; then
+  echo "check-bwrap-secrets: bwrap missing — skipped"; exit 0
+fi
 [[ -x "$WRAP" ]] || { echo "check-bwrap-secrets: $WRAP is not executable" >&2; exit 1; }
 
 # This check is the proof for the NARROW cage: everything it measures (no
@@ -37,7 +56,7 @@ unset CARDINE_BWRAP_PROFILE
 
 tmp="$(mktemp -d)"
 host_only="${HOME}/.cardine-sandbox-probe.$$"
-trap 'rm -rf "$tmp"; rm -f "$host_only"' EXIT
+trap 'rm -rf "$tmp"; rm -f "$host_only" "$NULL_SINK"' EXIT
 ws="$tmp/ws"
 mkdir -p "$ws/apps/api"
 printf 'SECRET=abc\n' >"$ws/.env"

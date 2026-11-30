@@ -21,7 +21,22 @@ set -euo pipefail
 
 LAB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WRAP="$LAB_DIR/cardine-bwrap"
-command -v bwrap >/dev/null || { echo "check-bwrap-wide: bwrap missing — skipped"; exit 0; }
+
+# See check-bwrap-secrets.sh: a read-only /dev/null must not turn an installed
+# bwrap into "missing". Discard into a writable sink (PWD, then TMPDIR//-/tmp).
+NULL_SINK=/dev/null
+for _n in "${PWD}" "${TMPDIR:-/tmp}"; do
+  [ -d "$_n" ] || continue
+  if : >"$_n/.dsh-null.$$" 2>&1; then
+    NULL_SINK="$_n/.dsh-null.$$"
+    break
+  fi
+done
+# NULL_SINK is cleaned by the script's main EXIT trap (set after $tmp exists).
+
+if ! command -v bwrap >"$NULL_SINK"; then
+  echo "check-bwrap-wide: bwrap missing — skipped"; exit 0
+fi
 [[ -x "$WRAP" ]] || { echo "check-bwrap-wide: $WRAP is not executable" >&2; exit 1; }
 
 # The cardine profile (specs/cardine-profile.md) is exclusive with wide mode:
@@ -49,10 +64,10 @@ for candidate in "$HOME/.ssh" "$HOME/.gnupg" "$HOME/.aws"; do
 done
 
 cleanup_probe() { rm -f "$home_probe" "$tmp/secret_check" 2>/dev/null || true; }
-trap 'cleanup_probe; rm -rf "$tmp"' EXIT
+trap 'cleanup_probe; rm -rf "$tmp"; rm -f "$NULL_SINK"' EXIT
 
 echo "check-bwrap-wide: cage"
-if ! "$WRAP" -- /bin/true >/dev/null 2>&1; then
+if ! "$WRAP" -- /bin/true >"$NULL_SINK" 2>&1; then
   bad "cage does not start — nothing to measure"
   echo "check-bwrap-wide: $fails failure(s), $warns warning(s)"
   exit 1

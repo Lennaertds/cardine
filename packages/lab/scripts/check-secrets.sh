@@ -15,6 +15,18 @@ SECRETS_DIR="${HOME}/.secrets"
 PROFILE="${DSH_HOME:-$HOME/.dsh}/profiles/cardine/cordis.patch.yml"
 GUARD_DIR="$LAB_DIR/cardine-secrets-guard"
 
+# Same discard-sink guard as check-bwrap-secrets.sh/.sh: a read-only /dev/null
+# must not turn the `command -v bwrap` probe false ("cage does not start").
+NULL_SINK=/dev/null
+for _n in "${PWD}" "${TMPDIR:-/tmp}"; do
+  [ -d "$_n" ] || continue
+  if : >"$_n/.dsh-null.$$" 2>&1; then
+    NULL_SINK="$_n/.dsh-null.$$"
+    trap 'rm -f "$NULL_SINK"' EXIT
+    break
+  fi
+done
+
 fails=0
 warns=0
 ok() { echo "  ok    $1"; }
@@ -116,8 +128,8 @@ fi
 # must not inherit CARDINE_BWRAP_WIDE from a (full) session it runs in.
 unset CARDINE_BWRAP_WIDE
 unset CARDINE_BWRAP_PROFILE
-if [ -x "$LAB_DIR/cardine-bwrap" ] && command -v bwrap >/dev/null; then
-  if ! "$LAB_DIR/cardine-bwrap" -- /bin/true >/dev/null 2>&1; then
+if [ -x "$LAB_DIR/cardine-bwrap" ] && command -v bwrap >"$NULL_SINK"; then
+  if ! "$LAB_DIR/cardine-bwrap" -- /bin/true >"$NULL_SINK" 2>&1; then
     warn "shell cage does not start here — ~/.secrets boundary not measurable"
   elif "$LAB_DIR/cardine-bwrap" -- /bin/bash -c 'ls -d "$HOME/.secrets" >/dev/null 2>&1'; then
     bad "~/.secrets is reachable from the shell cage"
