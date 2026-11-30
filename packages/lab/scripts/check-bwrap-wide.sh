@@ -74,6 +74,18 @@ if ! "$WRAP" -- /bin/true >"$NULL_SINK" 2>&1; then
 fi
 ok "cage starts"
 
+# Baseline bwrap layers in THIS shell before nesting. The check may run from a
+# bare terminal (baseline 0) or from an agent shell that is already inside a
+# cardine-bwrap cage (baseline > 0, e.g. 3). Anchoring on "RUNTIME 1" assumed a
+# bare terminal; from an agent shell the nested cage shows baseline + 1 layers,
+# so the real proof that the cage started is that nesting ADDS a bwrap layer.
+# We only need the count to strictly increase: a wide cage that failed to start
+# leaves the inner count unchanged, so `>` fails exactly when the cage is absent.
+# `|| true`: on a bare host shell `grep -c` finds 0 bwrap layers and exits 1,
+# which under `set -e` would abort the whole script before any ok/bad line — the
+# exact silent "FAIL wide mode" a host terminal hit. Guard so baseline can be 0.
+base_layers="$(grep -c bwrap /proc/self/mountinfo || true)"
+
 # The env has to be set before the command, not after it: a VAR=val after
 # `-c script` becomes $0, not an environment variable.
 CARDINE_BWRAP_WIDE=1 PROBE_SECRET_DIR="${secret_dir:-}" "$WRAP" -- /bin/bash -c '
@@ -87,7 +99,12 @@ CARDINE_BWRAP_WIDE=1 PROBE_SECRET_DIR="${secret_dir:-}" "$WRAP" -- /bin/bash -c 
 ' >"$tmp/wide.out" 2>"$tmp/wide.err" || true
 
 wide="$(cat "$tmp/wide.out")"
-grep -qx "RUNTIME 1" <<<"$wide" && ok "really inside bwrap" || bad "not inside bwrap (grep -c bwrap != 1)"
+nested_layers="$(sed -n 's/^RUNTIME //p' "$tmp/wide.out")"
+if [[ "$nested_layers" =~ ^[0-9]+$ ]] && [[ "$nested_layers" -gt "$base_layers" ]]; then
+  ok "really inside bwrap (bwrap layers ${base_layers} → ${nested_layers})"
+else
+  bad "not inside bwrap (no extra bwrap layer: baseline ${base_layers}, nested '${nested_layers}')"
+fi
 grep -qx "HOME-WRITABLE" <<<"$wide" && ok "HOME is writable in wide mode" || bad "HOME not writable in wide mode ($(tr '\n' ' ' <"$tmp/wide.err"))"
 grep -qx "USR-CLOSED" <<<"$wide" && ok "outside HOME stays closed (/usr)" || bad "USR is writable in wide mode"
 

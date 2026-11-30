@@ -99,7 +99,8 @@ The exact knob is in your DSH profile/launch config for (cardine), so it cannot 
 
 ## Not affected / do not change
 
-- `check-secrets.sh`, `check-links.sh`, `check-sandbox.sh`, `check-bwrap-wide.sh`, `check-bwrap-secrets.sh` — green as-is in your terminal, no edits needed.
+- `check-secrets.sh`, `check-links.sh`, `check-sandbox.sh`, `check-bwrap-secrets.sh` — green as-is in your terminal, no edits needed.
+- `check-bwrap-wide.sh` — now made nested-bwrap tolerant (2026-12): it anchors the "really inside bwrap" proof on the layer count strictly **increasing** (`baseline → baseline+1`) instead of a literal `RUNTIME 1`, so it stays green both in a bare terminal (0 → 1) and from an agent shell already inside the cage (e.g. 3 → 4). A cage that fails to start still fails the gate (count unchanged).
 - `cardine-bwrap`'s rw binds and `/dev/null` rebind — correct; they only need the outer overlay gone to take effect.
 - The secret masks, the ro `.dsh/.config/.gitconfig`, and the cage's other properties are exactly right.
 
