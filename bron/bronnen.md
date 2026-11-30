@@ -1844,6 +1844,112 @@ De goede hoogte ligt ertussen: specifiek genoeg om gedrag te sturen, flexibel ge
 
 ---
 
+## §460. CodeSearchNet Challenge: Evaluating the State of Semantic Code Search (Husain et al., 2019)
+
+**Type:** Paper · **URL:** [https://arxiv.org/abs/1909.09436](https://arxiv.org/abs/1909.09436)
+
+- **Kern:** De eerste grootschalige benchmark die semantische code search (natuurlijke-taal-query → code) toetst tegenover lexicale/IR-baselines. De CodeSearchNet Challenge (99 NL-vragen per taal) laat zien dat zelfs best-in-class semantische modellen toen nog niet systematisch beter retrieveen dan simpele lexicale matching. Funderende, pre-hype-basis voor de vraag "wint dense/vector retrieval echt van grep?" die in Agent Engineering terugkeert (§216, §149 e.d.).
+
+#### Relevantie
+
+* code search; lexical vs. semantisch; benchmark; pre-LLM-empirie
+
+---
+
+## §461. CodeBERT: A Pre-Trained Model for Programming and Natural Languages (Feng et al., 2020)
+
+**Type:** Paper · **URL:** [https://arxiv.org/abs/2002.08155](https://arxiv.org/abs/2002.08155)
+
+- **Kern:** Bimodaal pre-trained model (PL+NL) dat algemene code-representaties leert voor natural language code search en documentatiegeneratie, getraind met replaced-token detection naast masked language modeling. Legt de grondslag van code-embeddings — de representatielaag achter vectorgebaseerde zoekbackends (tegenhanger van I3 in de PoC, en van lexicale trigram/grep-indexen).
+
+#### Relevantie
+
+* code embeddings; NL→code search; pre-training
+
+---
+
+## §462. Semantic Source Code Search: A Study of the Past and a Glimpse at the Future (Khalifa, 2019)
+
+**Type:** Paper · **URL:** [https://arxiv.org/abs/1908.06738](https://arxiv.org/abs/1908.06738)
+
+- **Kern:** Overzicht van semantische code search vóór de LLM-hype: waarom klassieke IR-methoden (keyword/syntax-based) falen op hoog-niveau natuurlijke-taal-beschrijvingen en wat een semantische zoekingang zou moeten kunnen. Oud, foundationeel inzicht dat nog steeds relevant is voor de afweging grep (lexicaal) vs. vectorsearch (semantisch) in een agent-zoektool.
+
+#### Relevantie
+
+* semantische vs. lexicale code search; IR-limieten; survey
+
+---
+
+## §463. A Survey of Source Code Search: A 3-Dimensional Perspective (Sun et al., 2023)
+
+**Type:** Paper · **URL:** [https://arxiv.org/abs/2311.07107](https://arxiv.org/abs/2311.07107)
+
+- **Kern:** Breed survey over code search over drie dimensies, van IR/lexicale methoden tot semantische en opkomende deep-learning-aanpakken. Handig als theoretisch kader voor de zoekbackend-afweging in agentonderzoek: welke retrievaltechniek past bij welk type vraag.
+
+#### Relevantie
+
+* code search survey; lexical vs. semantisch vs. learned; theoretisch kader
+
+---
+
+## §464. Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks (Lewis et al., 2020)
+
+**Type:** Paper · **URL:** [https://arxiv.org/abs/2005.11401](https://arxiv.org/abs/2005.11401)
+
+- **Kern:** De naamgevende RAG-basis: een pre-trained retriever + generator combineert parametrische kennis met externe, gedateerde/documentaire kennis en levert provenance bij het antwoord. Funderend voor elk "retrieval om de context heen"-idee in agents — de reden waarom een zoektool/retrieval terug in het context window gaat in plaats van alles in één keer te dumpen.
+
+#### Relevantie
+
+* RAG; retrieval; provenance; kennis-intensieve taken; foundation
+
+---
+
+## §465. Active Retrieval Augmented Generation (FLARE) (Jiang et al., 2023)
+
+**Type:** Paper · **URL:** [https://arxiv.org/abs/2305.06983](https://arxiv.org/abs/2305.06983)
+
+- **Kern:** Richt de eenmalige retrieve-and-generate op als probleem: liever actief, iteratief (her)retrieven tijdens generatie i.p.v. één keer vóóraf. Vermindert hallucinatie maar kost extra retrieval-aanroepen. Direct relevant voor de kost-kant van een agent-zoektool: elke retrieve-ronde is een token-uitgave en de afweging "wanneer wél/niet een zoekaanroep" is precies het optimalisatievlak van de PoC.
+
+#### Relevantie
+
+* actieve/iteratieve retrieval; hallucinatie; retrieval-kost; agents
+
+---
+
+## §466. Toolformer: Language Models Can Teach Themselves to Use Tools (Schick et al., 2023)
+
+**Type:** Paper · **URL:** [https://arxiv.org/abs/2302.04761](https://arxiv.org/abs/2302.04761)
+
+- **Kern:** Laat zien dat een LM zelf kan leren om externe tools via simpele API's aan te roepen, en zo domeinen als rekenen en opzoeken wél betrouwbaar kan. Fundering voor het idee dat "tools" (zoals een zoektool) als meetinstrument in de agentlus zitten — en dus óf en hoe vaak ze worden aangeroepen mede het tokenverbruik bepalen.
+
+#### Relevantie
+
+* tool-gebruik; zelflerende tool-aanroep; agent-paradigma
+
+---
+
+## §467. TALM: Tool Augmented Language Models (Parisi et al., 2022)
+
+**Type:** Paper · **URL:** [https://arxiv.org/abs/2205.12255](https://arxiv.org/abs/2205.12255)
+
+- **Kern:** Vroege tool-augmentatie: modellen toegang geven tot API's die veranderlijke/private data lezen of state muteren, i.p.v. alles in de weights te stoppen. Legt de basis van tool-in-de-lus zoals een code-zoektool die op de actuele codebase draait in plaats van op wat het model "onthoudt".
+
+#### Relevantie
+
+* tool-augmentatie; API-toegang; actuele data i.p.v. weights
+
+---
+
+## §468. CodexGraph: Bridging LLMs and Code Repositories via Code Graph Databases (Liu et al., 2024)
+
+**Type:** Paper · **URL:** [https://arxiv.org/abs/2408.03910](https://arxiv.org/abs/2408.03910)
+
+- **Kern:** Vervangt similarity-based retrieval voor repo-schaal door een code-graaf-database (AST/call-graaf) die via een tool-interface bevraagd wordt — precies de lijn van structurele indexen tegenover lexicale grep en dense embeddings. Brug tussen simpele trigram/grep en volledige semantische indexering, relevant voor de backend-keuze I1/I2/I3.
+
+#### Relevantie
+
+* code-grafen; repo-schaal; structurele index vs. retrieval
+
 
 # Harness Engineering
 
@@ -11645,14 +11751,14 @@ Paper (video): schaal in (1) trainingscompute, (2) diverse environments, (3) com
 
 # Totaaloverzicht
 
-Eén matrix voor Agent Engineering. Thema's = sectiekoppen hierboven. Bronnen tot §459. Bij nieuwe bronnen: rij + [bronnen-index.md](bronnen-index.md) bijwerken. Diepte: [fundament/](fundament/INDEX.md).
+Eén matrix voor Agent Engineering. Thema's = sectiekoppen hierboven. Bronnen tot §468. Bij nieuwe bronnen: rij + [bronnen-index.md](bronnen-index.md) bijwerken. Diepte: [fundament/](fundament/INDEX.md).
 
 ### Vierlagen-stack
 
 | Laag | Primaire focus | Sleuteltechnologieën / kaders | Kerninzicht / risico | Bronnen |
 | --- | --- | --- | --- | --- |
 | **Prompt Engineering** | Tekstuele instructie & skill-ontwerp | System prompts, `SKILL.md`, *Leading Words*; Skills YAML+MD (§124); CoT-redeneren | Vermijd *Skill Hell*; wantrouw LOC-benchmarks zonder agentic baseline | §3, §50, §51, §54, §124, §195 |
-| **Context Engineering** | Wat wél/niet in het context window komt | `/docs`, JIT; MemPalace; Hindsight (§146); Cursor Instant Grep / semantic / dynamic discovery / indexing; ColGrep/GrepAI/Hypergrep; LeanVec; recency-aware context | Attention budget; dynamic > static dump; search-pad evolueert; tokens alleen bij slaagkans | §8, §9, §10, §17, §18, §52, §69–§72, §146, §149, §152–§155, §159–§178, §187–§188, §194, §196 |
+| **Context Engineering** | Wat wél/niet in het context window komt | `/docs`, JIT; MemPalace; Hindsight (§146); Cursor Instant Grep / semantic / dynamic discovery / indexing; ColGrep/GrepAI/Hypergrep; LeanVec; recency-aware context; funderende code search & retrieval (CodeSearchNet §460, CodeBERT §461, RAG §464, FLARE §465) | Attention budget; dynamic > static dump; search-pad evolueert; tokens alleen bij slaagkans; retrieval-kost per zoekronde | §8, §9, §10, §17, §18, §52, §69–§72, §146, §149, §152–§155, §159–§178, §187–§188, §194, §196, §460–§468 |
 | **Harness Engineering** | Runtime-schil rond het model | Guardrails; Pi/DSH/Kimi Code (§141); A6–A9; PKU Harness-Bench (§133); Raven/Harness2/OpenHands | **Harness Tax**; H×M; chat≠spine; NanoBot≠OpenClaw gap | §5, §11, §12, §19, §25, §30, §33, §73–§86, §105–§122, §128–§133, §141, §150, §151, §156–§158, §179–§186, §189–§190 |
 | **Loop Engineering** | Autonome, continue uitvoering | Triggers; Stop/goal; file-backed plan/ledger (§131); session resume | *Comprehension Debt*; persistente spine buiten chat | §26, §27, §117–§122, §128–§132 |
 

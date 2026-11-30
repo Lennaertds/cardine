@@ -5,7 +5,7 @@
 
 Indeling is **per thema** (video én geschreven door elkaar). De **vierlagen-stack** is het raamwerk; daarna kernpraktijk; daarna fundament-spiegel (Inference → Industrie). Elke § in `bronnen.md` begint met **Type** + **URL**. Diepte: [fundament/](fundament/INDEX.md). Prompt: [fundament/prompts/youtube-samenvatting.md](fundament/prompts/youtube-samenvatting.md).
 
-`§n` = hoofdstuk in `bronnen.md` (chronologisch toegekend, vast). §1–§9 en §10–§24 zijn vast; nieuwere bronnen §25–§192. [Totaaloverzicht](bronnen.md#totaaloverzicht) bijwerken bij nieuwe bronnen.
+`§n` = hoofdstuk in `bronnen.md` (chronologisch toegekend, vast). §1–§9 en §10–§24 zijn vast; nieuwere bronnen §25–§468. [Totaaloverzicht](bronnen.md#totaaloverzicht) bijwerken bij nieuwe bronnen.
 
 ---
 
@@ -104,6 +104,15 @@ Indeling is **per thema** (video én geschreven door elkaar). De **vierlagen-sta
 | §233 | ToolSmith: An Automatic Tool-Generation Framework for Multimodal Search Agents | Recent multimodal search agents use reasoning, vision, and live web search across many turns to answer… |
 | §234 | VideoJSON: A Minimal Harness Beats Purpose-Built Memory for Ultra-Long Video Understanding | Answering questions over days or weeks of video requires searching for scattered clues across long timelines.… |
 | §235 | When the harness decides success: state that cannot be re-observed | Agent harness choices for managing context across turns significantly affect success depending on whether… |
+| §460 | CodeSearchNet Challenge (Husain e.a.) | Eerste grootschalige benchmark semantische code search; semantisch wint niet systematisch van lexicale matching |
+| §461 | CodeBERT (Feng e.a.) | Bimodaal PL+NL pre-trained model voor NL→code search; grondslag van code-embeddings |
+| §462 | Semantic Source Code Search (Khalifa) | Survey vóór LLM-hype: IR/keyword faalt op natuurlijke-taal-beschrijvingen; semantisch vs lexicaal |
+| §463 | A Survey of Source Code Search: 3-Dimensional (Sun e.a.) | Breed code search survey: IR / lexical / learned; theoretisch kader backend-afweging |
+| §464 | RAG (Lewis e.a.) | Naamgevende RAG-basis: retriever + generator, externe kennis met provenance |
+| §465 | Active Retrieval / FLARE (Jiang e.a.) | Actief iteratief (her)retrieven; minder hallucinatie maar extra retrieval-aanroepen → kost |
+| §466 | Toolformer (Schick e.a.) | LMs leren zelf externe tools via API's; fundering tool-in-de-lus |
+| §467 | TALM (Parisi e.a.) | Vroege tool-augmentatie; API-toegang voor veranderlijke/private data |
+| §468 | CodexGraph (Liu e.a.) | Code-graaf-database als tool-interface; structurele index vs grep/dense retrieval |
 
 ### 3. [Harness Engineering](bronnen.md#harness-engineering)
 
