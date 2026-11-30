@@ -361,6 +361,20 @@ if [[ -n "${CARDINE_BWRAP_PROFILE:-}" ]]; then
     add_dirs "${p%/*}"
     args+=(--bind "$p" "$p")
   done
+  # The workspace is the whole write surface (specs/cardine-profile.md). dsh
+  # normally mounts ~/Documents via --bind; when it does not, bind it here so a
+  # writable workspace still holds. Guarded so a caller-passed (already-masked)
+  # bind is not re-bound over the per-file secret masks. Only in the cardine
+  # profile mode: the base narrow cage (checks pin the profile OFF) must keep
+  # ~/Documents unmounted so the sibling repos inside it stay invisible.
+  if [[ -d "${HOME_DIR}/Documents" ]]; then
+    ws_docs="${HOME_DIR}/Documents"
+    if [[ -z "${workspaces[$ws_docs]+x}" ]]; then
+      add_dirs "${HOME_DIR}"
+      args+=(--bind "$ws_docs" "$ws_docs")
+      workspaces["$ws_docs"]=1
+    fi
+  fi
   # Git doors (user request 2026-11-30): ~/.ssh mounted rw so ssh can read the
   # keys AND write known_hosts (push/pull without a host prompt); ~/.gitconfig
   # mounted ro so git has an identity for commit. This reverses the old

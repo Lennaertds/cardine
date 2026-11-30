@@ -26,7 +26,6 @@ Finished steps 0–8 (framework through session spine) are in [product/](../prod
 | — | [lab-macos](specs/lab-macos.md) | packages | packages/lab/ working on macOS (Intel + Apple Silicon) |
 | — | [lab-other-linux](specs/lab-other-linux.md) | packages | extend packages/lab/ to Debian, Fedora, openSUSE |
 | — | [cardine-profile](specs/cardine-profile.md) | harness | One `cardine` profile for every repo: cage root `~/Documents` (rw), `~/.dsh`/`~/.config`/`~/.jarvis` read-only, no `~/.gitconfig` so git is read-only by absence, no `~/.npm`. Replaces the four existing profiles (ADR 0020) |
-| — | [cardine-live-shell](specs/cardine-live-shell.md) | harness | Done — the `(cardine)` cage is healthy (check suite green from the user's terminal). Hardened `check-bwrap-secrets.sh`/`^wide.sh`/`check-secrets.sh` so a read-only `/dev/null` no longer reads as "bwrap missing"/"read boundary FAIL". Continuation of `cardine-profile` |
 
 ## Later
 

@@ -131,7 +131,7 @@ cardine my-project --profile app --modules research,agent
 
 ## Relations
 
-- Mirrored from **`kit/`** (repo, SSOT) — see [ADR 0013](../../../docs/decisions/0013-cardine-is-the-public-shop-window-and-pulls-the-structure-from-agent-engineering.md)
+- Mirrored from **`kit/`** (repo, SSOT) — see [ADR 0013](../decisions/0013-cardine-is-the-public-shop-window-and-pulls-the-structure-from-agent-engineering.md)
 - Can be used together with `cardine-lab` for a complete workstation
 
 ## Versioning

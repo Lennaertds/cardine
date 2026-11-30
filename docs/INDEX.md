@@ -33,7 +33,7 @@
 ## Research — what we know about the domain
 
 - [RESEARCH.md](research/RESEARCH.md) — Research questions, how sources are assessed, map of `research/`. Do not load during code work.
-- [Tour LLM→lab](../../bron/tour.md) — Continuous narrative (tracks 2+3); not for code work.
+- [Tour LLM→lab](../bron/tour.md) — Continuous narrative (tracks 2+3); not for code work.
 - [research-programme.md](research/research-programme.md) — Order A1…B, source types, where § vs ADR.
 - [ideas-and-questions.md](research/ideas-and-questions.md) — Raw questions/hypotheses (do not lose them).
 - [wantlist.md](research/wantlist.md) — Sources we still want to acquire.
