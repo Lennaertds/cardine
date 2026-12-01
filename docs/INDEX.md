@@ -93,7 +93,7 @@ Distinction research vs decisions: [AGENTS.md](../AGENTS.md) § Research vs deci
 
 | Spec | Status |
 |------|--------|
-| [bootstrap-no-stack-until-adr](work/specs/bootstrap-no-stack-until-adr.md) | open (guardrail) |
+| [lab-and-structure-test-round](work/specs/lab-and-structure-test-round.md) | open (now, backlog #3) |
 
 ## Agent — only for writing or meta tasks
 

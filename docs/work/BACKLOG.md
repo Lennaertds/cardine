@@ -13,31 +13,50 @@ Work **one step at a time**. Relations and groups: [totaalproduct.md](../product
 
 | Step | Spec / doc | Why here |
 |------|------------|------------------|
-| — | [bootstrap-no-stack-until-adr](specs/bootstrap-no-stack-until-adr.md) | Continuous: no `apps` or generators until an ADR |
 
 Finished steps 0–8 (framework through session spine) are in [product/](../product/) and [totaalproduct.md](../product/totaalproduct.md#order-of-deciding-no-code-before-an-adr). No code and no `--starter` until a runtime ADR. [0001](../decisions/0001-runtime-stack-deliberately-deferred-until-an-explicit-pi-or-ts-choice.md) stands; [0003](../decisions/0003-the-agent-loop-is-upstream-deepseek-harness-pinned-as-a-dsh-profile-acp-without-fork.md) is the harness import, not an app stack.
 
+Priority: the **bachelorproef** (four search layers I0–I3, tokens per solved task). Two groups under Now — part 1 is the preparation that must exist before the first measurement run; part 2 is the measurement work itself (the thesis).
+
 ## Now
+
+### 1. Bachelorproef — voorbereiding (vóór de eerste meetrun)
 
 | Order | Item | Category | Status |
 |------|------|-----------|--------|
-| — | [bootstrap-no-stack-until-adr](specs/bootstrap-no-stack-until-adr.md) | bootstrap | open (guardrail) |
-| 1 | [lab-and-structure-test-round](specs/lab-and-structure-test-round.md) | packages | Test and fix towards the next versions — prove it works first, extend only after that |
-| — | [lab-macos](specs/lab-macos.md) | packages | packages/lab/ working on macOS (Intel + Apple Silicon) |
-| — | [lab-other-linux](specs/lab-other-linux.md) | packages | extend packages/lab/ to Debian, Fedora, openSUSE |
-| — | [cardine-profile](specs/cardine-profile.md) | harness | One `cardine` profile for every repo: cage root `~/Documents` (rw), `~/.dsh`/`~/.config`/`~/.jarvis` read-only, no `~/.gitconfig` so git is read-only by absence, no `~/.npm`. Replaces the four existing profiles (ADR 0020) |
+| 1 | [tokenlogger](specs/tokenlogger.md) | harness | Promote from Later: per-turn/per-session token logging to `data/runtime/tokens/` (JSONL), pricing per model. Prerequisite for any cost measurement — branch `feat/tokenlogger` does not exist yet |
+| 2 | Jarvis installatie gezond | packages | `make install-lab` + `make index` + `make env-status`. Currently broken on this machine (`jarvis-server` → bad interpreter, missing python in `~/.local/share/uv/tools/jarvis-mcp/`); Zoekt/scip binaries still in `~/.jarvis/bin`. The I2 (trigram) backend needs it |
+| 3 | Metingschema normaliseren | research | `measurement/kit/tasks.yaml` mixes English (`oracle`, `kind`) and Dutch (`orakel`, `soort`, `regels_om_te_bewaken`) keys; `measurement/kit/results.csv` is empty with a Dutch header. Normalise to English (ADR 0018) |
+| 4 | Zoeklaag-condities I0–I3 | research | Add the four search layers to `measurement/2-condities.md` (currently only C0–C6 docs/structure ablations). I0 no search tool, I1 live grep, I2 trigram index (Zoekt), I3 on-demand embeddings |
+
+### 2. Bachelorproef — tijdens (na de voorbereiding)
+
+| Order | Item | Category | Status |
+|------|------|-----------|--------|
+| 5 | Eval run-loop | research | Build `eval/apply-condition.sh` + `eval/score.sh` that `measurement/3-protocol.md` references — they do not exist yet (clean workdir on `base_commit`, mixed order, ≥3 runs, headless `--output-format json`) |
+| 6 | Vier zoekbackends achter één interface | harness | I0–I3 behind one standard tool output (path, line, fragment ≤80 chars, max 20 hits). I1 `rg`, I2 `mcp__jarvis__searchCode` (Zoekt-MCP, ADR 0006), I3 on-demand embeddings (library still open vóór eerste meetrun) |
+| 7 | Verificatie-tokenlogger + cache-logging | harness | Extend part-1 logger: sum of categorised input tokens must equal the API-reported `prompt_tokens`; log `cache-hit rate` identically across backends |
+| 8 | Analyse-scripts JSONL→CSV→stats | research | Parse `data/runtime/tokens/` → `measurement/kit/results.csv`, compute median/IQR per backend. No analysis scripts exist yet |
+| 9 | "Relevant bestand"-score | research | Overlap of opened files with the task's oracle paths → `stappen_tot_relevant` column in the CSV |
+| 10 | 144 runs | research | 2 repo's × 6 tasks × 4 layers × 3 runs, one fixed model, own API key. Failed runs stay in the cost per solved task |
+
+### 3. Lab (lopend)
+
+| Order | Item | Category | Status |
+|------|------|-----------|--------|
+| — | [lab-and-structure-test-round](specs/lab-and-structure-test-round.md) | packages | Test and fix towards the next versions — prove it works first, extend only after that |
 
 ## Later
 
 | Item | Category | Why later |
 |------|-----------|--------------|
-| Try Zed itself, as the pinned upstream | product | Before indexing. The complaints are in [ide-shell](../product/ide-shell.md) |
+| [lab-macos](specs/lab-macos.md) | packages | packages/lab/ on macOS (Intel + Apple Silicon) — behind the bachelorproef |
+| [lab-other-linux](specs/lab-other-linux.md) | packages | packages/lab/ on Debian, Fedora, openSUSE — behind the bachelorproef |
 | A new Zed thread sees `mcp__jarvis__searchCode` | harness | The mount is in place. A thread from before the insert is not |
-| The A5 H×M matrix (after enough harness and LLM direction) | research | Feeds ADR step 4/6 |
-| Indexing baseline against `rg` | product | Described in [indexing.md](../product/indexing.md). |
+| The A5 H×M matrix (after enough harness and LLM direction) | research | Feeds ADR step 4/6; not the bachelorproef (one model fixed) |
+| Indexing baseline against `rg` | product | Described in [indexing.md](../product/indexing.md). Covered by bachelorproef items 4–6 (I1 vs I2) |
 | Runtime + `--starter` and generators | apps | After the ADRs; bootstrap guards it |
-| Put the API key into `~/.dsh/.env` yourself | harness | How-to [lab install](../how-to/zed-dsh.md); the value is still missing |
-| [tokenlogger](specs/tokenlogger.md) | harness | Per-turn token tracking for cost insight and H×M measurements |
+| Put the API key into `~/.dsh/.env` yourself | harness | How-to [lab install](../how-to/zed-dsh.md); the value is still missing (needed for the 144 runs) |
 | Rotate `CARDINE_KEY` at the publisher | harness | Value was read in a session log and counts as leaked; the repo names it only. Carried over from the closed fix-environment spec |
 | Seam tests | architecture | Only after the stack |
 | OTel / `make obs-*` | observability | No app |
@@ -48,7 +67,6 @@ Finished steps 0–8 (framework through session spine) are in [product/](../prod
 
 | Item | Category | Waiting on |
 |------|-----------|----------|
-| Thesis deliverable as a testable goal | product | A measurable lab + runtime |
 | Pi fork | apps | An explicit runtime choice = Pi |
 | Productisation: portfolio + free release (OS or closed) | product | Lab quality "genuinely good" + an explicit choice |
 | Prod hosting / multi-user auth | architecture | A productisation ADR |

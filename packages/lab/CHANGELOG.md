@@ -10,7 +10,7 @@
   regenerates the profile; the stale profiles under `~/.dsh/profiles/` are
   removed and Zed keeps one `DeepSeek Harness (cardine)` agent (the `(full)`,
   `(acp)`, `(dep2-project-group-3)`, `(ra-taak)` entries are deleted). See
-  [specs/cardine-profile.md](../../docs/work/specs/cardine-profile.md).
+  [docs/cardine-lab.md](docs/cardine-lab.md).
 - **The cage is redesigned around `~/Documents`.** `cardine-bwrap` gets a
   `--profile cardine` mode (`CARDINE_BWRAP_PROFILE=cardine`): `~/Documents`
   rw, `~/.dsh`/`~/.config`/`~/.jarvis` ro with the `.env` and `gh/hosts.yml`
