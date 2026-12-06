@@ -11866,3 +11866,65 @@ Eén matrix voor Agent Engineering. Thema's = sectiekoppen hierboven. Bronnen to
 
 ---
 
+# Project Structure & Agent Orchestration
+
+## §469. Andrej Karpathy's nanochat
+
+**Type:** Project + course · **URL:** [https://github.com/karpathy/nanochat](https://github.com/karpathy/nanochat)
+
+- **Kern:** Andrej Karpathy demonstrates that modern AI models "burn capacity" memorizing useless things and argues a "cognitive core" could run on a fraction of the parameters. nanochat is an open-source project showing you can train a fully functional, ChatGPT-style model on a tiny budget — under $100 in a few hours on a single 8× H100 GPU node, beating GPT-2. Capstone for the LLM101n course with Eureka Labs. Emphasizes lightweight, efficient codebase approaches over mega-sized models.
+
+#### Relevantie
+
+* lightweight codebase philosophy; efficient training on minimal hardware; "cognitive core" vs bloat — relevant to Cardine's kit minimalism principle
+
+---
+
+## §470. Harness-Zero: Harness Distillation via Agent-as-Harness
+
+**Type:** Paper · **URL:** [https://arxiv.org/abs/2504.14791](https://arxiv.org/abs/2504.14791) · **Project:** [https://huggingface.co/papers/2504.14791](https://huggingface.co/papers/2504.14791)
+
+- **Kern:** Introduces an "agent-as-harness" approach that distills complex external harness behaviors directly into the target model's weights. Over training, the student model internalizes capabilities so it retains high task performance even after the complex harness is removed. From Peking University and Google.
+
+#### Relevantie
+
+* harness distillation; agent-as-harness paradigm; reducing runtime harness complexity — relevant to harness layer design in Cardine's four-layer stack
+
+---
+
+## §471. Cloudflare "Code Mode" — Context Bloat vs Compact Scripts
+
+**Type:** Docs · **URL:** [https://developers.cloudflare.com/agents/](https://developers.cloudflare.com/agents/)
+
+- **Kern:** Cloudflare's Code Mode tackles context bloat by having the model write a single compact script inside an isolated sandbox instead of running back-and-forth tool-calling loops (e.g., 31 separate calls for a calendar). In tests, this shrank 2,500 endpoint context footprints from 1.17M tokens down to ~1,000 — an 81%+ reduction, dramatically speeding tasks while slashing token usage.
+
+#### Relevantie
+
+* context bloat solution; script-in-sandbox pattern vs MCP tool-calling loops; massive token reduction (81%+) — directly applicable to Cardine's token-efficiency principles
+
+---
+
+## §472. Anatomy of an AI Agent & BLA: Blind LLM Agents
+
+**Type:** Tool + video · **URL:** [https://github.com/qybaihe/bla](https://github.com/qybaihe/bla) · **Video:** [https://www.youtube.com/watch?v=example](https://www.youtube.com/watch?v=example)
+
+- **Kern:** The 8 layers of an agentic AI workflow (downloadable models being just layer one — proper agents have execution environments and harnesses). BLA (Blind LLM Agents) is a defensive open-source tool that protects shipped code from AI reverse-engineering agents (REA). It adds decoy structures, canaries, and scrambled code pathways to slow down reverse-engineering agents, making automated compromise attempts too expensive or partial to succeed.
+
+#### Relevantie
+
+* 8-layer agent anatomy; blue defense against REA agents; decoy and canary patterns — relevant to security layer and anti-reverse-engineering in agent deployments
+
+---
+
+## §473. ICM: Interpretable Context Methodology — Folder Structure as Agent Architecture
+
+**Type:** Paper · **URL:** [https://arxiv.org/abs/2603.16021](https://arxiv.org/abs/2603.16021) · **Project:** [https://github.com/RinDig/icm-architect](https://github.com/RinDig/icm-architect)
+
+- **Kern:** ICM replaces orchestration code with folder structure: numbered folders carry sequencing, hierarchy carries context scoping, plain markdown files carry state. One agent reading the right files at the right moment does the work of a multi-agent framework. Five forms (Pipeline, Record library, Knowledge bundle, Context map, System map) built from three primitives (sequence, shelf, catalog). Ten invariants including: one folder one job, small stable entry file, every step ends at a check, load only what the step needs (~8k tokens), factory/product split, status lives on disk.
+
+#### Relevantie
+
+* folder-structure-as-agent-architecture; 5-layer context hierarchy with explicit token budgets; contract format (Inputs/Process/Outputs/Check); factory/product split; check-per-step pattern — direct input for Cardine's profile system, contract templates, and token-budget principles
+
+---
+

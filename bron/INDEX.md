@@ -7,6 +7,7 @@
 
 | Bestand / map | Wat erin staat | Wanneer openen |
 |---------------|----------------|----------------|
+| [icm-brug.md](icm-brug.md) | Transfer-analyse tussen icm-architect en Cardine's standaard/kit: wat overnemen, wat anders, wat niet | Na het lezen van icm-architect of bij profiel-ontwerp |
 | [tour.md](tour.md) | Eén doorlopend verhaal: LLM → agent → AE-schil → IDE-lab → kit; “waar hoort X?”-tabel | Eerst hier als het geheel versnipperd voelt. Daarna catalogi/diepte JIT |
 | [principes.md](principes.md) | 28 principes (P1–P28) van één of twee zinnen, elk met bronverwijzing, plus "twee lezers, één waarheid" en een snelle toets voor elke regel documentatie | Eén keer helemaal lezen (bij voorkeur ná de tour). Daarna bij twijfel *waarom* iets zo moet |
 | [inbox.md](inbox.md) | Ruwe signalen (Reels, claims, tools): 1 regel + rating 1–5; nog geen `§` | Zodra je iets tegenkomt en niet wilt verliezen; vóór opzoeken |

@@ -121,6 +121,9 @@ Een autonome loop heeft een meetbare stopconditie en status buiten de chat (best
 **P28 — Bewuste weglatingen zijn zichtbaar en vraagbaar.**
 Lever je een standaard of feature bewust incompleet op, dan staat wat ontbreekt in de relevante architecture-doc onder vaste kop `## Bewust later` (wat, waarom later, wanneer ernaar vragen). Stil overslaan mag niet: agents en mensen moeten die uitbreiding kunnen vragen zonder gissen. (P6, P8)
 
+**P29 — Projectstructuur wordt gekozen uit templates, niet op maat gesneden.**
+Het aanbieden van meerdere structurele templates (app, research, studie, schoolwerk, library, monorepo) met vaste trade-offs (token-usage, agent-personality per laag, communicatiewindow, rules/guardrails) werkt beter dan één universele kit of een ad-hoc structuur. Een template beschermt tegen zowel over-engineering (teveel folders/indexes) als onder-engineering (geen structuur). De gebruiker kiest een passend profiel bij projectstart. (bron §3, §8, §9, §10, §12, §469, §471, §473)
+
 ---
 
 ## Snelle toets voor elke regel documentatie
