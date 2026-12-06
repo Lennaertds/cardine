@@ -38,3 +38,39 @@ Source for inspiration: [RinDig/icm-architect](https://github.com/RinDig/icm-arc
 - **Agent personality templates** — per layer (frontend, backend, data, infra, etc.)
 - **Documentation templates** — for pipelines, flows, architecture, boundaries/rules
 - **First-prompt templates** — to set up the agent at the start of each session
+
+## 2026-11-29 — Notes from icm-architect bridge discussion
+
+### 1. Augmentation instead of automation
+AI should *augment* the developer, not *automate* them away. The check-per-step pattern (icm) enforces this: every stage ends at a human check. Cardine should keep humans in the loop at decision points, not try to make fully autonomous pipelines.
+
+### 2. Document process flows with numbered stages + visual
+icm uses numbered folders (`01_`, `02_`) to encode pipeline order. Cardine could do the same in documentation: per pipeline or app component, a numbered document that doubles as a flow chart (Mermaid diagram). Visual for the developer, structure for the agent. Suggestion: `docs/architecture/pipelines/` met per pipeline een genummerd document + Mermaid flowchart.
+
+### 3. More inline code comments, less separate docs
+Put *why* explanations in code comments at function/attribute level, and link to connected code so the pipeline is traceable. Agents and developers both read code — comments are always in context, docs are not. Complement, not replace: architecture docs for the big picture, code comments for the local rationale. (Connects to P5/P6: documenteer niet wat afleidbaar is, documenteer wél wat niet afleidbaar is — het *waarom* is niet afleidbaar uit code.)
+
+### 4. Code structure rules in project root or template
+icm's invariants (one folder one job, numbering encodes order, etc.) are in SKILL.md and get copied into each workspace's AGENTS.md. Cardine should make project-structure rules explicit in the kit's AGENTS.md template or per-profile — not just in standard/skelet.md. The rules should be copyable, not just referenceable.
+
+### 5. Better context organization: connect docs instead of one big file
+`pipeline.md` with 1000+ lines is an anti-pattern. icm splits by stage: each stage has its own CONTEXT.md (200-500 tokens), linked together. Cardine should apply the same: document per topic/pipeline-stage, bind together with links, never one monolithic doc. This maps to the icm catalog/shelf pattern and keeps token usage per load predictable.
+
+### 6. Token-efficient structure: everything above serves this
+- Contracts per stage ipv. one big doc → ~500 tokens per load ipv. 2000+
+- Agent personality in first prompt → no searching for relevant files
+- Inline comments → no doc lookups for local rationale
+- Links instead of copies → no duplicated facts clashing
+- Factory/product split → no stale reference in every run
+
+### 7. Does structure differ for agent vs human? YES.
+icm's answer: the structure is the documentation — one structure serves both. Agent reads numbered folders as sequence; human reads the same folders as stages. Agent reads contracts as instructions; human reads them as specs. Cardine should aim for the same: **one structure, two readers**. Not separate agent-optimized and human-optimized layouts. The bridge table in icm-brug.md (5-layer hierarchy) shows how each layer serves both.
+
+### 8. Explicit security and other hard rules in templates/rules
+icm's invariants include guardrails ("don't over-structure", "know where ICM loses"). Cardine should have per-profile hard rules (security, data handling, never-touch paths) baked into the profile template's `RULES.md` and `AGENTS.md`, not as afterthoughts. P17 already covers this partially, but needs to be per-profile explicit (an `app` profile has different security rules than a `research` profile).
+
+### Connections to bridge candidates (icm-brug.md)
+- Points 2, 5 → short-term bridge: stage-CONTEXT.md template
+- Point 6 → short-term bridge: factory/product in profielen.md
+- Points 1, 3, 7 → not in bridge yet, add to medium/long term
+- Point 8 → short-term bridge: explicit rules per profile

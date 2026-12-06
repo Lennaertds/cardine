@@ -92,6 +92,24 @@ Niet "review" maar een concrete, enkelvoudige actie: "een mens leest het hardop 
 
 ---
 
+## Overlap met Ventje's eigen notities
+
+Deze thema's kwamen los van icm naar boven in dezelfde ontwerpsessie. Ze overlappen met de brug-kandidaten maar vragen een eigen uitwerking.
+
+### Augmentation, not automation
+
+icm's check-per-step patroon dwingt *augmentatie* af: elke stage eindigt bij een menselijke check, geen enkele pipeline is volledig autonoom. Cardine moet hetzelfde principe hanteren: AI *undertakes the tedious* (Karpathy), maar de mens blijft beslissen op kritieke punten. Dit is nu impliciet in P18 (eerst afstemmen, dan bouwen) en P19 (mens is eindverantwoordelijke), maar verdient een expliciete formulering in de profielen — per profiel verschilt waar de menselijke checks zitten.
+
+### Inline code comments voor het waarom, docs voor het geheel
+
+Het *waarom* van een functie of attribuut hoort in een code-comment naast de code, niet in een doc ver weg. Agent en developer lezen allebei code — comments zijn altijd in context. Docs blijven voor het overzicht (architectuur, dataflow, pipeline-volgorde). Dit is P6 (documenteer wél wat niet afleidbaar is) in de praktijk: het waarom is niet afleidbaar, dus vlakbij de code opschrijven.
+
+### Eén structuur, twee lezers
+
+icm's stelling: de structuur *is* de documentatie. Eén mapstructuur dient zowel agent (die genummerde mappen als sequentie leest) als mens (die dezelfde mappen als fases leest). Cardine moet niet aparte agent-geoptimaliseerde en mens-geoptimaliseerde layouts maken — dat verdubbelt de onderhoudslast en laat de structuur altijd achterlopen. De 5-laagse hierarchie in deze bridge laat per laag zien hoe die beide lezers bedient.
+
+---
+
 ## Wat niet van toepassing is
 
 - **Restructure mode:** Cardine's bestaand-project bootstrap is anders gericht (bestaande codebase in kit-vorm gieten vs. ICM-structuur opleggen)
@@ -118,6 +136,12 @@ Niet "review" maar een concrete, enkelvoudige actie: "een mens leest het hardop 
 
 7. **Agent personalities per laag** — niet in icm, maar voortbouwend op het idee dat elke laag (L0–L4) een eigen agent personality kan krijgen in de eerste prompt. Dit is Cardine-eigen onderzoek.
 8. **Communicatie-window tussen laag-agents** — als elke laag een eigen agent heeft, hoe wisselen ze status uit? Via bestanden (zoals icm's `output/` en `check.md`) of via een gedeeld context-bestand?
+
+### Niet in icm, wel in Ventje's eigen onderzoek
+
+9. **"Augmentation instead of automation" als profiel-kenmerk** — per profiel vastleggen waar de menselijke checks zitten en wat de agent *mag* doen zonder toestemming. Dit is de praktische vertaling van P18/P19 naar profiel-specifieke regels.
+10. **Inline code comments voor het waarom** — een `sjablonen/`-richtlijn voor hoe en wanneer code-comments te schrijven (waarom, niet wat). Koppel aan P6 en de per-stack uitleg in stacks.md.
+11. **Eén structuur, twee lezers — vastleggen in standaard** — de skeleton (skelet.md) en per-file (per-file.md) expliciet maken voor zowel agent als mens, met een kolom "wat de agent eruit haalt" naast "wat de mens eruit haalt". Dit formaliseert het uitgangspunt uit principes.md (twee lezers, één waarheid) in de standaard zelf.
 
 ---
 
