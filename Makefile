@@ -90,6 +90,12 @@ digest-day: ## daily: catch up + fetch + week letter(s); CATCHUP_DAYS=7
 digest-triage: ## week letter status have/keep/skip; WEEK= / FORCE=1
 	@python3 scripts/digest-triage.py $(if $(WEEK),--week $(WEEK),) $(if $(FORCE),--force,)
 
+digest-summarize: ## LLM-summarize drafts + weekly summary; WEEK=
+	@python3 scripts/digest-summarize.py $(if $(WEEK),--week $(WEEK),)
+
+digest-weekly: ## fully automated: triage → promote → summarize → place → verify; WEEK= DRY_RUN=1
+	@bash scripts/digest-weekly.sh
+
 install-digest-timers: ## systemd --user digest-day.timer (daily 07:00)
 	@bash scripts/install-digest-timers.sh
 

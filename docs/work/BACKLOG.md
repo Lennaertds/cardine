@@ -29,7 +29,7 @@ Priority: the **bachelorproef** (four search layers I0–I3, tokens per solved t
 | 3 | Metingschema normaliseren | research | `measurement/kit/tasks.yaml` mixes English (`oracle`, `kind`) and Dutch (`orakel`, `soort`, `regels_om_te_bewaken`) keys; `measurement/kit/results.csv` is empty with a Dutch header. Normalise to English (ADR 0018) |
 | 4 | Zoeklaag-condities I0–I3 | research | Add the four search layers to `measurement/2-condities.md` (currently only C0–C6 docs/structure ablations). I0 no search tool, I1 live grep, I2 trigram index (Zoekt), I3 on-demand embeddings |
 
-### 2. Bachelorproef — tijdens (na de voorbereiding)
+### 2. Bachelorproef — during (after the preparation)
 
 | Order | Item | Category | Status |
 |------|------|-----------|--------|
@@ -37,7 +37,7 @@ Priority: the **bachelorproef** (four search layers I0–I3, tokens per solved t
 | 6 | Vier zoekbackends achter één interface | harness | I0–I3 behind one standard tool output (path, line, fragment ≤80 chars, max 20 hits). I1 `rg`, I2 `mcp__jarvis__searchCode` (Zoekt-MCP, ADR 0006), I3 on-demand embeddings (library still open vóór eerste meetrun) |
 | 7 | Verificatie-tokenlogger + cache-logging | harness | Extend part-1 logger: sum of categorised input tokens must equal the API-reported `prompt_tokens`; log `cache-hit rate` identically across backends |
 | 8 | Analyse-scripts JSONL→CSV→stats | research | Parse `data/runtime/tokens/` → `measurement/kit/results.csv`, compute median/IQR per backend. No analysis scripts exist yet |
-| 9 | "Relevant bestand"-score | research | Overlap of opened files with the task's oracle paths → `stappen_tot_relevant` column in the CSV |
+| 9 | "Relevant file"-score | research | Overlap of opened files with the task's oracle paths → `stappen_tot_relevant` column in the CSV |
 | 10 | 144 runs | research | 2 repo's × 6 tasks × 4 layers × 3 runs, one fixed model, own API key. Failed runs stay in the cost per solved task |
 
 ### 3. Lab (lopend)

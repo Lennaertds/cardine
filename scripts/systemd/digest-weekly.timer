@@ -1,0 +1,10 @@
+[Unit]
+Description=Monday 07:30 digest-weekly (fully automatic: place into bronnen.md)
+# Persistent=true: haalt gemiste runs in zodra de laptop weer aan staat.
+
+[Timer]
+OnCalendar=Mon *-*-* 07:30:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

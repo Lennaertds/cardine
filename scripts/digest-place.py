@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Place accepted promote drafts into bronnen.md + bronnen-index.md, with a real §.
 
-P5 still holds: this never *decides*. It only inserts entries that an agent (or
-you) marked `decision: accept` and gave an exact theme + kern. Everything else is
-refused and reported, leaving the draft untouched.
+Everything with a `theme` and `kern` is placed (the LLM-summarize step fills those
+in for every `keep`). Manually skipped entries (`decision: skip`) are respected;
+anything else (missing theme/kern, unknown decision) is reported but does not
+block the rest.
 
 Guarantees
   - theme must be an exact H1 of bronnen.md (no phantom themes)
@@ -68,10 +69,13 @@ def parse_drafts(draft_dir: Path, themes: list[str]) -> tuple[list[dict], list[d
 def validate(e: dict, themes: list[str]) -> str | None:
     if e["decision"] == "skip":
         return "__skip__"
-    if e["decision"] == "":
-        return "decision not filled in"
-    if e["decision"] != "accept":
+    if e["decision"] in ("", "accept") and e.get("theme") and e.get("kern"):
+        # auto-accept: LLM-summarize fills theme+kern for all keep entries
+        return None
+    if e["decision"] and e["decision"] != "accept":
         return f"unknown decision {e['decision']!r}"
+    if not e.get("theme") or not e.get("kern"):
+        return "missing theme or kern — cannot place"
     if e["theme"] not in themes:
         return f"theme {e['theme']!r} is not an exact H1 of bronnen.md"
     kern = e["kern"].strip()

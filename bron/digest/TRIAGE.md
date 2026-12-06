@@ -7,7 +7,7 @@
 
 1. **Liever te veel dan te weinig.** Bij twijfel → `keep`.
 2. **Relevant** = AE-stack **of** thema al in `bronnen.md` **of** term in [`interests.md`](interests.md) (bv. OCR).
-3. **Geen auto-§.** Triage zet alleen status in de weekbrief.
+3. **Auto-§ via digest-weekly.** De LLM-summarize vult kern+relevance in; digest-place plaatst de entries automatisch. Alleen `skip` wordt overgeslagen.
 
 ## Statuswaarden
 

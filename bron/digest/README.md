@@ -3,7 +3,9 @@
 > **Rol:** Periodieke *inbound* hits (papers, feeds) ophalen en voorstellen — vóór ze een `§` in [`bronnen.md`](../bronnen.md) worden.
 > **Niet hier:** duurzame feiten (`bronnen.md`); ruwe dumps (`../../data/external/digest/`).
 
-Cureren blijft mens/agent: **niets uit een feed is SSOT** (geen auto-§).
+De pipeline plaatst automatisch: de LLM-summarize (V3.2) schrijft kern+relevance+decision,
+en `digest-place` legt ze in `bronnen.md`. De mens controleert alleen de wekelijkse
+samenvatting in de weekbrief.
 
 ## Ritueel
 
