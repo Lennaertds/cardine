@@ -62,6 +62,17 @@ Priority: the **bachelorproef** (four search layers I0–I3, tokens per solved t
 | OTel / `make obs-*` | observability | No app |
 | Performance budgets + `bench.sh` | performance | No measurement path without a runtime |
 | Strix install + key | security | No network-facing app yet |
+| [MCP server: structure & docs](specs/mcp-server-structuur-en-docs.md) | lab/mcp | Custom MCP server for project structure and docs — agent finds rules instead of guessing |
+| [MCP server: external](specs/mcp-server-extern.md) | lab/mcp | Exploration of external MCP servers: GitHub, DeepInfra status, Arch packages — which are useful and which do we write? |
+| [MCP server: write from scratch (learning)](specs/mcp-server-eigen-schrijven.md) | lab/mcp | Minimal MCP server without SDK to understand the protocol — learning exercise |
+| [MCP server: measurement](specs/mcp-server-measurement.md) | lab/mcp | MCP server that exposes token usage, run progress and check status — agent measures itself |
+| [MCP server: kit template](specs/mcp-server-kit-sjabloon.md) | kit | Reusable MCP server example in the kit, with `--with-mcp` flag, Makefile targets and AGENTS.md fragment |
+| [MCP roadmap & product vision](../../bron/fundament/agents/mcp-roadmap.md) | lab/mcp | Strategic MCP product vision: 5 enterprise-ready MCP products, learning path, gap analysis |
+| [cardine-mcp-gateway](specs/cardine-mcp-gateway.md) | lab/mcp | MCP proxy that aggregates multiple servers with dynamic tool routing, auth, audit, rate limiting |
+| [cardine-mcp-security-scanner](specs/cardine-mcp-security-scanner.md) | lab/mcp | MCP vulnerability scanner: tool poisoning, prompt injection, fuzzing, permission audit |
+| [cardine-mcp-monitor](specs/cardine-mcp-monitor.md) | lab/mcp | MCP observability: latency, token cost, error tracking, usage dashboards per tool/server |
+| [@cardine/mcp-provider SDK](specs/cardine-mcp-provider-sdk.md) | lab/mcp | TypeScript SDK for production MCP servers with built-in OAuth, sampling, rate limiting, audit |
+| [MCP enterprise template (kit)](specs/cardine-mcp-enterprise-template.md) | kit | Enterprise MCP adoption template: production server, gateway, security scan, adoption guide |
 
 ## Parked
 

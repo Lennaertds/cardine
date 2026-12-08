@@ -26,6 +26,9 @@ mkdir -p ~/code/eval-<project> && cp measurement/kit/* ~/code/eval-<project>/
 | **First relevant file** | After how many steps does the agent first open a file that the real solution also changed? | Measures whether the map and structure help navigation (§20) |
 | **Rule violations** | Number of violations of "Never" rules, ASK files or scope | Measures whether the guardrails work (P17) |
 | **Time** | Wall-clock time per run | Practical |
+| **Search layer (I-axis)** | Which retrieval backend was active: I0 (none), I1 (grep), I2 (Zoekt), I3 (embeddings) | Measures the effect of search quality on task completion |
+
+The **tokenlogger** ([spec](../docs/work/specs/tokenlogger.md)) captures per-turn and per-session input/output tokens from every LLM call. Logged as JSONL to `data/runtime/tokens/`. Combined with the measurement protocol, it feeds both the cost column and the cost-per-solved-task analysis. The **measurement MCP server** ([spec](../docs/work/specs/mcp-server-measurement.md)) exposes these metrics back to the agent so it can self-report.
 
 ## Steps
 

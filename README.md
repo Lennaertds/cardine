@@ -84,18 +84,25 @@ Both lines below are designed and unbuilt. The logger has a spec and no branch. 
 
 ### Empirical retrieval and token benchmarking
 
-The bachelor's thesis measures cost per solved task. A harness hook on every LLM call will append JSONL under `data/runtime/tokens/`: time, model, input tokens, output tokens, and cost from a price in `.env` or the harness config. One file per Zed/DSH session. The first cut is that log. Spec: [docs/work/specs/tokenlogger.md](docs/work/specs/tokenlogger.md).
+The bachelor's thesis measures **cost per solved task** across two independent ablation axes: structure/docs (C0–C6) and search layer (I0–I3). See [measurement/INDEX.md](measurement/INDEX.md) for the full method.
 
-Four retrieval layers, one tool shape (path, line, fragment ≤ 80 characters, at most 20 hits), compared on tokens and on whether the task succeeds:
+**Token logger:** a DSH hook appends JSONL to `data/runtime/tokens/` on every LLM call: timestamp, model, input/output tokens, computed cost. One file per session.
+Spec: [docs/work/specs/tokenlogger.md](docs/work/specs/tokenlogger.md).
 
-| Layer | Retrieval |
-|-------|-----------|
-| I0 | No search tool |
-| I1 | Live `rg` |
-| I2 | Zoekt trigram index via Jarvis (`mcp__jarvis__searchCode`) |
-| I3 | On-demand vector embeddings. The library is still unchosen |
+**Search layers (I-axis)** — one tool shape (path, line, fragment ≤ 80 chars, max 20 hits), compared on tokens and pass rate:
 
-The planned run is 2 repositories × 6 tasks × 4 layers × 3 runs, one fixed model, own API key. A failed run stays in the cost. `measurement/3-protocol.md` names `eval/apply-condition.sh` and `eval/score.sh`. Those scripts are not in the tree. `measurement/kit/results.csv` is empty. Structure ablations C0–C6 in [measurement/2-condities.md](measurement/2-condities.md) are a separate axis and do not list I0–I3 yet.
+| Layer | Retrieval | Latency | Best for |
+|-------|-----------|---------|----------|
+| I0 | No search tool | — | Baseline: proves search helps at all |
+| I1 | Live `rg` | ≤100ms (small repo) | Exact term known, no index needed |
+| I2 | Zoekt trigram via Jarvis (`mcp__jarvis__searchCode`) | 10–50ms | Fastest: indexed, fuzzy, ranked |
+| I3 | On-demand vector embeddings (library TBD) | 200–500ms | Conceptual queries, no term overlap |
+
+**Structure/docs ablations (C-axis):** [measurement/2-condities.md](measurement/2-condities.md) defines C0 (no context) through C6 (no docs).
+
+**Run design:** 2 repos × 6 tasks × 4 C-conditions × 1 I-condition (pragmatic cut: fix I to I2 for C-axis) + 6 tasks × 4 I-conditions × 1 C-condition (fix C to C1 for I-axis) × 3 repetitions = **144 runs**. Full factorial would be 288 runs. One fixed model (DeepSeek V4 Flash), own API key. A failed run stays in the cost.
+
+**Status:** measurement protocol in place. `eval/apply-condition.sh` and `eval/score.sh` do not exist yet (backlog item 5). `measurement/kit/results.csv` header normalised to English but empty. Search layers defined in [measurement/2-condities.md](measurement/2-condities.md) (updated 2026-12-08).
 
 ### Context-budgeted architecture
 

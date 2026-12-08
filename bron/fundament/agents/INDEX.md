@@ -12,6 +12,7 @@ Dit is de “agent”-helft van AI Engineering naast de vierlagen-stack in `bron
 | Bestand | Status | Over |
 |---------|--------|------|
 | [protocollen.md](protocollen.md) | stub | **MCP**, **A2A**, **ACP**, **ANP** |
+| [mcp-use-cases.md](mcp-use-cases.md) | ✅ complete | Full taxonomy of MCP use cases, solo to enterprise |
 | [skills-veiligheid.md](skills-veiligheid.md) | stub | **SkillSpector** (NVIDIA; APM-integratie) |
 | [orchestratie.md](orchestratie.md) | stub | **n8n**, graphs, wanneer workflow vs coding-agent |
 | [tool-use-en-memory.md](tool-use-en-memory.md) | stub | Function calling, memory-lagen |

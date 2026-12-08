@@ -14,6 +14,10 @@
 
 Survey-anker: interoperabiliteitsvergelijkingen MCP/ACP/A2A/ANP (literatuur 2025+). Diepte per protocol hier uitwerken.
 
+## Use cases
+
+A full taxonomy of MCP use cases per domain (solo dev to enterprise) is in [mcp-use-cases.md](mcp-use-cases.md).
+
 ## Te schrijven
 
 - Wanneer MCP genoeg is (één agent + tools)

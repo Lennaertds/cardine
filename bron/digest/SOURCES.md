@@ -29,6 +29,15 @@
 | `<https://huggingface.co/api/papers/search?q=prompt%20injection>` | papers | daily | Focus: prompt-injectie / aanvallen op de agent |
 | `<https://huggingface.co/api/papers/search?q=document%20parsing>` | papers | daily | Focus: vision & docs — documentparsing, OCR-lagen |
 | `<https://huggingface.co/api/papers/search?q=computer%20use%20agent>` | papers | daily | Focus: computer-use agents (perceptie → actie) |
+| `<https://huggingface.co/api/papers/search?q=MCP%20model%20context%20protocol>` | papers | daily | **MCP: voluit** — vangt papers die "Model Context Protocol" uitschrijven |
+| `<https://huggingface.co/api/papers/search?q=%22MCP%22%20protocol%20agent>` | papers | daily | **MCP: protocol-focus** — papers over MCP als protocol voor agent-tool-koppeling |
+| `<https://huggingface.co/api/papers/search?q=%22MCP%22%20tool>` | papers | daily | **MCP: tool-use** — MCP in de context van tool calling / function calling |
+| `<https://huggingface.co/api/papers/search?q=%22MCP%22%20server>` | papers | daily | **MCP: server-kant** — implementaties, MCP servers, tool registries |
+| `<https://huggingface.co/api/papers/search?q=%22MCP%22%20security>` | papers | daily | **MCP: security** — tool poisoning, least privilege, MCP-aanvallen |
+| `<https://huggingface.co/api/papers/search?q=%22MCP%22%20benchmark>` | papers | daily | **MCP: evaluatie** — benchmarks die MCP-gebruik meten |
+| `<https://huggingface.co/api/papers/search?q=agent%20tool%20protocol>` | papers | daily | **MCP: breder** — papers over agent-tool protocollen (MCP + alternatieven) |
+| `<https://huggingface.co/api/papers/search?q=%22MCP%22%20coding%20agent>` | papers | daily | **MCP: coding agents** — MCP in de coding agent context |
+| `<https://huggingface.co/api/papers/search?q=%22MCP%22%20enterprise>` | papers | daily | **MCP: enterprise** — MCP in bedrijfscontext, schaal, compliance |
 
 > **Let op — topic-feeds rankeren op relevantie, niet op datum.** `papers/search?q=…`
 > geeft 120 treffers van 2017 tot nu; met de standaard `DIGEST_JSON_DAYS=90` blijven er
