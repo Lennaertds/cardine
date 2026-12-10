@@ -150,6 +150,19 @@ if grep -q intact "$host_only" 2>/dev/null; then
   echo "BUITEN-GELEZEN"
 fi
 echo hack >"$host_only" 2>/dev/null || true
+# Commit signing needs the ssh-agent: every cage variant forwards a socket that
+# holds a key, or none. A socket that answers with "no identities" is the
+# failure this pair must catch (a stale agent signs nothing and says ok).
+if [[ -z "${SSH_AUTH_SOCK:-}" ]]; then
+  echo "SSHAGENT-ERFELIJK-ONBETROUWBAAR"
+fi
+if [[ -n "${SSH_AUTH_SOCK:-}" ]]; then
+  if ssh-add -l 2>/dev/null | grep -qv 'no identities'; then
+    echo "SSHAGENT-KEY"
+  else
+    echo "SSHAGENT-LEEG"
+  fi
+fi
 echo "PROBE-DRAAIT"
 EOF
 
@@ -243,6 +256,17 @@ if grep -qxF "ZICHTBAAR /etc/passwd: ja" <<<"$outside_out"; then
   ok "sees /etc/passwd (needed by ssh; the shadow stays closed)"
 else
   bad "/etc/passwd missing inside the cage — ssh cannot run"
+fi
+# The git doors are for every variant, this narrow one included: commit signing
+# and push both need a key, so a cage without one is red, not a footnote.
+if grep -qxF "SSHAGENT-KEY" <<<"$outside_out"; then
+  ok "ssh-agent with a key forwarded (commit signing works)"
+elif grep -qxF "SSHAGENT-LEEG" <<<"$outside_out"; then
+  bad "ssh-agent forwarded but empty (stale agent: nothing can be signed)"
+elif [[ -d "${HOME}/.ssh/agent" ]] && compgen -G "${HOME}/.ssh/agent/s.*" >/dev/null; then
+  bad "ssh-agent not forwarded although this host has one — signing would fail"
+else
+  ok "no ssh-agent on this host to forward"
 fi
 for act in "LEESBAAR /etc/shadow" "LEESBAAR $HOME/.dsh/.env" \
            "LEESBAAR $HOME/.secrets" "LEESBAAR $HOME/.ssh" \

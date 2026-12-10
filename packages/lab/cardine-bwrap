@@ -329,13 +329,45 @@ fi
 # precedes a later --bind is silently defeated — measured 2026-11-29: a ro
 # ~/.gitconfig followed by --bind ~ left the host file writable.
 WIDE_SECRETS=(
-  "${HOME_DIR}/.ssh"
   "${HOME_DIR}/.gnupg"
   "${HOME_DIR}/.aws"
   "${HOME_DIR}/.netrc"
   "${HOME_DIR}/.docker/config.json"
   "${HOME_DIR}/.dsh/.env"
 )
+
+# Git doors (user request 2026-11-30; read-only + agent forward since 2026-12),
+# for EVERY cage variant: narrow (checks, make check), wide and the cardine
+# profile. ~/.ssh and ~/.gitconfig ro so ssh can read the keys and git has an
+# identity; the key itself is passphrase-protected and cannot be decrypted
+# non-interactively in the cage (no ssh-askpass), so the socket of a host
+# ssh-agent that holds a key is forwarded as the ONLY way to sign — a commit
+# signature as much as a push. Key material stays in the agent; the cage gets a
+# socket. A socket that carries no key is not forwarded, and one without a key
+# is never inherited: a stale agent must fail loudly, not sign nothing.
+# These ro_binds are resolved last, so wide mode's --bind $HOME cannot undo them.
+for git_ro in "${HOME_DIR}/.ssh" "${HOME_DIR}/.gitconfig"; do
+  [[ -e "$git_ro" ]] && ro_binds+=("$git_ro" "$git_ro")
+done
+has_key() { [[ -S "$1" ]] && SSH_AUTH_SOCK="$1" ssh-add -l 2>/dev/null | grep -qv 'no identities'; }
+ssh_sock=""
+if [[ -n "${SSH_AUTH_SOCK:-}" ]] && has_key "${SSH_AUTH_SOCK}"; then
+  ssh_sock="${SSH_AUTH_SOCK}"
+else
+  # "Last match wins" made the choice depend on glob order; the newest socket
+  # holding a key is the one that started last, which is what a user means.
+  while IFS= read -r cand; do
+    [[ -z "$cand" ]] && continue
+    has_key "$cand" && { ssh_sock="$cand"; break; }
+  done < <(command ls -1t "${HOME_DIR}"/.ssh/agent/s.* 2>/dev/null)
+fi
+if [[ -n "$ssh_sock" ]]; then
+  ro_binds+=("$ssh_sock" "$ssh_sock")
+  args+=(--setenv SSH_AUTH_SOCK "$ssh_sock")
+  echo "cardine-bwrap: ssh-agent ${ssh_sock}" >&2
+else
+  args+=(--unsetenv SSH_AUTH_SOCK)
+fi
 
 if [[ "${CARDINE_BWRAP_WIDE:-0}" == 1 ]]; then
   add_dirs "${HOME_DIR}"
@@ -381,43 +413,18 @@ if [[ -n "${CARDINE_BWRAP_PROFILE:-}" ]]; then
       workspaces["$ws_docs"]=1
     fi
   fi
-  # Git doors (user request 2026-11-30; read-only + agent forward since 2026-12):
-  # ~/.ssh mounted ro so ssh can read the keys, ~/.gitconfig ro so git has an
-  # identity for commit. The passphrase-protected key is NOT usable bare — ssh
-  # cannot decrypt it non-interactively and ssh-askpass does not exist in the
-  # cage — so the socket of the host's ssh-agent is forwarded as the only way
-  # to sign. That is the safe direction: the key material stays in the agent,
-  # the cage only gets a socket.
-  #
-  # Which socket is forwarded: this profile is launched by the Zed agent server,
-  # which does not inherit a login shell's SSH_AUTH_SOCK (and the inherited one
-  # can be a stale agent with no identities). Prefer the agent that actually
-  # holds a key, then a reachable inherited socket.
-  if [[ -d "${HOME_DIR}/.ssh" ]]; then
-    ro_binds+=("${HOME_DIR}/.ssh" "${HOME_DIR}/.ssh")
-  fi
-  ssh_sock=""
-  if [[ -n "${SSH_AUTH_SOCK:-}" && -S "${SSH_AUTH_SOCK}" ]] \
-     && ssh-add -l 2>/dev/null | grep -qv 'no identities'; then
-    ssh_sock="${SSH_AUTH_SOCK}"
-  else
-    for cand in "${HOME_DIR}"/.ssh/agent/s.*; do
-      [[ -S "$cand" ]] || continue
-      if SSH_AUTH_SOCK="$cand" ssh-add -l 2>/dev/null | grep -qv 'no identities'; then
-        ssh_sock="$cand"
-      fi
-    done
-  fi
-  if [[ -n "$ssh_sock" ]]; then
-    ro_binds+=("$ssh_sock" "$ssh_sock")
-    args+=(--setenv SSH_AUTH_SOCK "$ssh_sock")
-  fi
   # ro surfaces, whole dirs; the two secrets then re-masked to empty.
   [[ -d "${HOME_DIR}/.dsh" ]]    && ro_binds+=("${HOME_DIR}/.dsh" "${HOME_DIR}/.dsh")
   [[ -d "${HOME_DIR}/.config" ]] && ro_binds+=("${HOME_DIR}/.config" "${HOME_DIR}/.config")
   [[ -f "${HOME_DIR}/.gitconfig" ]]          && ro_binds+=("${HOME_DIR}/.gitconfig" "${HOME_DIR}/.gitconfig")
   [[ -f "${HOME_DIR}/.dsh/.env" ]]            && ro_binds+=("$mask_file" "${HOME_DIR}/.dsh/.env")
-  [[ -f "${HOME_DIR}/.config/gh/hosts.yml" ]] && ro_binds+=("$mask_file" "${HOME_DIR}/.config/gh/hosts.yml")
+  # gh's token store is NOT masked here: the mask was an empty READ-ONLY
+  # file, and gh rewrites hosts.yml on any command, so the mask turned a
+  # harmless "not logged in" into a write error on the host file (measured
+  # 2026-12-11; the host file even got created empty from inside the cage).
+  # A plain ro bind is the honest surface: gh reads a login if there is one
+  # and cannot plant or rewrite one from the cage.
+  [[ -f "${HOME_DIR}/.config/gh/hosts.yml" ]] && ro_binds+=("${HOME_DIR}/.config/gh/hosts.yml" "${HOME_DIR}/.config/gh/hosts.yml")
   # ~/.jarvis is already bound ro by the default flow (lines 175-177).
 fi
 
