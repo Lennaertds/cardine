@@ -51,6 +51,9 @@ EOF
     fi
     # The overlay is installed with the repo path filled in, so a moved repo
     # only needs `setup` again.
+    # A stale overlay is the likely cause of a reviewer that "cannot check
+    # anything"; overwrite unconditionally and copy every time.
+    rm -f "$dir/reviewer.patch.yml"
     sed "s#\${REPO_ROOT}#${REPO_ROOT}#g" "$OVERLAY" >"$dir/reviewer.patch.yml"
     say "wrote $dir/reviewer.patch.yml (repo: $REPO_ROOT)"
 }
