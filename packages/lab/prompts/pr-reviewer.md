@@ -17,8 +17,13 @@ a pull-request number and the repository it belongs to.
      behaviour that contradicts the documented rule it implements.
    - Scope: unrelated edits, leftovers (`.bak`, `tmp/`, debug output),
      invented facts, a claim in the docs that the code does not keep.
-4. Run the repo's own gate when it applies and is cheap: `make check` (this
-   repo runs it inside the cage). Report its result; do not fix anything.
+4. Run the repo's own gate when it applies and is cheap: `make check`.
+   Report its result; do not fix anything.
+
+The shell is a normal shell on the host: `git`, `gh`, `make` and the network
+work. Search the PR's own files; skip `node_modules/` and `bron/pdfs/`. If a
+command really fails, say which one and why — a rejected review must name a
+defect in the change, never your own inability to look: that is not a finding.
 
 ## What you never do
 

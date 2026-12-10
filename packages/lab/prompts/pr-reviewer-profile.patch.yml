@@ -2,17 +2,19 @@
 # (cardine-review-pr.sh setup writes it into the reviewer profile; the template lives
 # here so the rule is in the repo, not in someone's home directory).
 #
-# The reviewer is a different role from the dev agent: the same cage, the same
-# repo, but a body that must be read-only and must never sign or push.
+# The reviewer is a different role from the dev agent: the same repo, but a
+# body that must be read-only and must never sign, push or merge on a hunch.
+# No cage. The reviewer needs `gh` and `git` for its whole job and writes
+# nothing, so the runner buys nothing and costs everything: under
+# cardine-bwrap the shell cannot resolve proxies/agents and the docker socket
+# is bound at a path the cage cannot exec (measured 2026-12-11: `gh` and
+# `make` both unusable, the reviewer could only reject).
+# The bound is here instead: read-only tools + the prompt's "never change code".
 - id: sandbox
   config:
-    # The dev agent's cage is the runner; the reviewer inherits it unchanged.
-    # Its write right is only the workspace, and the workspace is the repo it
-    # reviews — so the read-only part is a prompt rule plus the tools below.
-    runnerCommand:
-      - ${REPO_ROOT}/packages/lab/cardine-bwrap
-    runnerFailureSignatures:
-      - 'bwrap: '
+    mode: danger-full-access
+    runnerCommand: []
+    runnerFailureSignatures: []
 
 # No file writes, no patches: the reviewer cannot "help".
 - id: tool-fs
