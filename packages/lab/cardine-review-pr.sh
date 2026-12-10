@@ -82,7 +82,14 @@ Base branch: main"
     fi
 
     local out rc=0
-    out="$(cd "$REPO_ROOT" && dsh --profile "$PROFILE_NAME" --patch "$dir/reviewer.patch.yml" - <<<"$task" 2>&1)" || rc=$?
+    # The DeepInfra route lives in the shared patch, not in any profile: without
+    # it the reviewer falls back to the bundled DeepSeek catalog and the
+    # DeepInfra key is rejected (AUTH, measured 2026-12-11).
+    local shared="${DSH_HOME:-$HOME/.dsh}/shared/models.patch.yml"
+    [[ -f "$shared" ]] || die "no shared model patch at $shared — the reviewer would use the wrong provider"
+    out="$(cd "$REPO_ROOT" && dsh --profile "$PROFILE_NAME" \
+        --patch "$shared" \
+        --patch "$dir/reviewer.patch.yml" - <<<"$task" 2>&1)" || rc=$?
     say "$out"
     if [[ "$rc" -ne 0 ]]; then
         notify "$notify" "PR #${pr} reviewer failed (exit ${rc})" \
