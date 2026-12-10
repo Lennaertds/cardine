@@ -15,8 +15,8 @@
 #
 # Wat de kooi weigert: alles hierboven niet. In het bijzonder geen
 # ~/Documents buiten de workspace, ~/.ssh, ~/.secrets, ~/.aws, ~/.config.
-# Uitzondering: het cardine-profiel opent ~/.ssh rw en ~/.gitconfig ro (git
-# deuren, 2026-11-30) en ~/.dsh/~/.config/jarvis ro — zie onder.
+# Uitzondering: het cardine-profiel opent ~/.ssh (ro) en ~/.gitconfig (ro) —
+# git-deuren, 2026-11-30 — en ~/.dsh/~/.config/jarvis ro — zie onder.
 # .env/keys in de workspace zijn afgedekt met een read-only leeg bestand;
 # de host-inode van die bestanden blijft. In een dependency-boom
 # (.venv, venv, site-packages, node_modules) wordt niets afgedekt: een
@@ -195,8 +195,14 @@ if [[ -d "${HOME_DIR}/.dsh/profiles" ]]; then
   args+=(--ro-bind "${HOME_DIR}/.dsh/profiles" "${HOME_DIR}/.dsh/profiles")
 fi
 
+# passwd/group: OpenSSH refuses to start without them — it resolves its own uid
+# to build the remote user ("No user exists for uid 1000"), so an SSH
+# push/pull would fail even with ~/.ssh mounted. These two are the public
+# identity database, not secrets (and no --unshare-user process can read
+# /etc/shadow through them anyway: the shadow lines are absent). Without this
+# the git doors in the cardine profile were cosmetic.
 for entry in hosts resolv.conf nsswitch.conf ld.so.cache ld.so.preload \
-             ssl ca-certificates localtime; do
+             ssl ca-certificates localtime passwd group; do
   if [[ -e "/etc/$entry" ]]; then
     args+=(--ro-bind "/etc/$entry" "/etc/$entry")
   fi
@@ -375,13 +381,36 @@ if [[ -n "${CARDINE_BWRAP_PROFILE:-}" ]]; then
       workspaces["$ws_docs"]=1
     fi
   fi
-  # Git doors (user request 2026-11-30): ~/.ssh mounted rw so ssh can read the
-  # keys AND write known_hosts (push/pull without a host prompt); ~/.gitconfig
-  # mounted ro so git has an identity for commit. This reverses the old
-  # "git read-only by absence" design — see specs/cardine-profile.md.
+  # Git doors (user request 2026-11-30; read-only + agent forward since 2026-12):
+  # ~/.ssh mounted ro so ssh can read the keys, ~/.gitconfig ro so git has an
+  # identity for commit. The passphrase-protected key is NOT usable bare — ssh
+  # cannot decrypt it non-interactively and ssh-askpass does not exist in the
+  # cage — so the socket of the host's ssh-agent is forwarded as the only way
+  # to sign. That is the safe direction: the key material stays in the agent,
+  # the cage only gets a socket.
+  #
+  # Which socket is forwarded: this profile is launched by the Zed agent server,
+  # which does not inherit a login shell's SSH_AUTH_SOCK (and the inherited one
+  # can be a stale agent with no identities). Prefer the agent that actually
+  # holds a key, then a reachable inherited socket.
   if [[ -d "${HOME_DIR}/.ssh" ]]; then
-    add_dirs "${HOME_DIR}"
-    args+=(--bind "${HOME_DIR}/.ssh" "${HOME_DIR}/.ssh")
+    ro_binds+=("${HOME_DIR}/.ssh" "${HOME_DIR}/.ssh")
+  fi
+  ssh_sock=""
+  if [[ -n "${SSH_AUTH_SOCK:-}" && -S "${SSH_AUTH_SOCK}" ]] \
+     && ssh-add -l 2>/dev/null | grep -qv 'no identities'; then
+    ssh_sock="${SSH_AUTH_SOCK}"
+  else
+    for cand in "${HOME_DIR}"/.ssh/agent/s.*; do
+      [[ -S "$cand" ]] || continue
+      if SSH_AUTH_SOCK="$cand" ssh-add -l 2>/dev/null | grep -qv 'no identities'; then
+        ssh_sock="$cand"
+      fi
+    done
+  fi
+  if [[ -n "$ssh_sock" ]]; then
+    ro_binds+=("$ssh_sock" "$ssh_sock")
+    args+=(--setenv SSH_AUTH_SOCK "$ssh_sock")
   fi
   # ro surfaces, whole dirs; the two secrets then re-masked to empty.
   [[ -d "${HOME_DIR}/.dsh" ]]    && ro_binds+=("${HOME_DIR}/.dsh" "${HOME_DIR}/.dsh")

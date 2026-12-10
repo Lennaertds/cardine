@@ -22,12 +22,43 @@
 - Do not read, show or commit secrets and `.env`; new variables only in the app's `.env.example`.
 - Do not copy anything from `data/raw/` or `data/runtime/` into code, tests, logs or answers.
 - Do not rewrite `bron/bronnen.md` or the snapshots in `bron/` (only add).
-- Do not commit or push unless asked.
+- Git writes (commit, push, branch cleanup) only after the user's "Do you want me to commit?" permission — see [Git](#git). A rejected permission lasts for the rest of the chat.
 - No new folder at the root or in `docs/` without asking.
 - Do not delete, move, or rewrite a file the user attached or named. If `make check` is red because of that file, say so and stop. Do not make the check green by removing it.
 - Do not write chain-of-thought, session transcripts, or working notes into the repo, including `docs/work/specs/`.
 - Do not call `mcp__jarvis__indexRepo` (breaks in the bwrap sandbox and leaves stale `.lock` files); if the index is missing, ask the user to run `make index`.
 - **`bron/pdfs/` is not in git** (166 MB, see [bron/pdfs/README.md](bron/pdfs/README.md)). Never `git add` that folder.
+
+## Git
+
+Default: the agent **reads** git (`status`, `log`, `diff`, `fetch`) and **pulls**. Everything that writes history needs permission.
+
+**Permission — ask once, at the start of the chat:**
+
+> Do you want me to commit?
+
+- **Yes** → for the rest of that chat: commit, branch, push and clean up your own merged branches per the workflow below. No second ask per commit.
+- **No / no answer yet** → pull only. Do not commit, push or create branches; report the diff and the intended commit message instead.
+- A rejection holds for the rest of the chat. Do not ask again, and do not look for a way around it.
+- The permission never widens past this repo (`origin` = `git@github.com:Lennaertds/cardine.git`). Another repository = another ask.
+- **Cannot ask?** (no approval prompt, or the answerer is unavailable): treat it as **No**.
+
+**Workflow (only with permission — before editing any file):**
+
+1. `git status && git fetch origin && git checkout main && git pull --ff-only origin main`
+2. `git checkout -b <type>/<short-kebab-description>` — type is `feat`, `fix`, `refactor`, `docs` or `chore`.
+3. Stage only the files of the task (`git add <paths>`), never `git add -A` while untracked logs or temp files exist. Never `git add` `bron/pdfs/`, `.env*` or `data/raw/`.
+4. `git commit -m "<type>(<scope>): <imperative summary>"`. Run `make finish` (or `make check`) first; red stays red and is reported, not hidden.
+5. `git push -u origin HEAD`. Open a PR with `gh pr create --base main --title "<type>(<scope>): <title>" --body "## Summary…\n## Verification…"`; if `gh` is missing or unauthenticated, give the PR compare URL and the summary instead.
+6. Cleanup after a merge: `git checkout main && git pull --ff-only origin main && git branch -d <old-branch>` and `git fetch --prune`.
+
+**Hard prohibitions — no permission turns these off:**
+
+- **NEVER** commit directly to `main` or `master`, and never `git push origin main`.
+- **NEVER** `git push --force` / `-f` on a shared branch. `--force-with-lease` only on your own unmerged feature branch after a rebase.
+- **NEVER** merge your own PR, and never `git branch -D` (unmerged) without an explicit yes from the user.
+
+**Mechanism (why this works without a sandbox change):** the `cardine` profile runs with approval `never`, so a prompt is impossible — the permission above is the *conversational* gate, and the cage still holds. This repo's shell (`cardine-bwrap`, `CARDINE_BWRAP_PROFILE=cardine`) mounts `~/.ssh` and `~/.gitconfig` read-only and forwards the host `ssh-agent` socket, because the key is passphrase-protected; SSH push/pull work from the cage. Keys are **read** only: never print, copy or commit key material, never write to `~/.ssh`. `gh` is installed but not logged in, so `gh pr create` fails — give the compare URL (`https://github.com/Lennaertds/cardine/compare/main...<branch>`) instead.
 
 ## Commands — standard
 

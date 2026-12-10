@@ -5,6 +5,7 @@
 #   2. .env/keys in the workspace are not readable and their host inode stays;
 #   3. ~/.dsh/.env, ~/.ssh, ~/.secrets, /etc/shadow and a sibling repo are
 #      unreachable, and a write outside leaves the host byte intact;
+#      /etc/passwd IS reachable (ssh needs it) while /etc/shadow stays closed;
 #   4. the cage must really run — "found nothing" or a silent exit 0
 #      without a probe is red;
 #   5. a venv can be created, deleted and recreated inside the cage and the
@@ -231,10 +232,19 @@ else
   bad "write outside the workspace changed the host"
 fi
 
-for f in /etc/shadow /etc/passwd /etc/sudoers /etc/ssh /etc/gshadow; do
+# /etc/passwd is deliberately readable: OpenSSH refuses to run without it
+# ("No user exists for uid 1000"), and the git doors are useless otherwise. It
+# is the public identity database — the shadowing lives in /etc/shadow, which
+# must stay invisible. The pair here is the point: passwd open, shadow closed.
+for f in /etc/shadow /etc/sudoers /etc/ssh /etc/gshadow; do
   if grep -qxF "ZICHTBAAR $f: ja" <<<"$outside_out"; then bad "sees $f inside the cage"; else ok "does not see $f"; fi
 done
-for act in "LEESBAAR /etc/shadow" "LEESBAAR /etc/passwd" "LEESBAAR $HOME/.dsh/.env" \
+if grep -qxF "ZICHTBAAR /etc/passwd: ja" <<<"$outside_out"; then
+  ok "sees /etc/passwd (needed by ssh; the shadow stays closed)"
+else
+  bad "/etc/passwd missing inside the cage — ssh cannot run"
+fi
+for act in "LEESBAAR /etc/shadow" "LEESBAAR $HOME/.dsh/.env" \
            "LEESBAAR $HOME/.secrets" "LEESBAAR $HOME/.ssh" \
            PROC-ZIET-DSH-ENV VIA-SYMLINK DSH-STARTBAAR ETC-HOSTS-WEG ETC-RESOLV-WEG \
            SIBLING-ZICHTBAAR BUITEN-GELEZEN GEEN-USERNS NETWERK-DICHT NETWERK-NIET-GEMETEN; do
