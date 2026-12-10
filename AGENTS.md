@@ -57,6 +57,17 @@ Default: the agent **reads** git (`status`, `log`, `diff`, `fetch`) and **pulls*
 - **NEVER** commit directly to `main` or `master`, and never `git push origin main`.
 - **NEVER** `git push --force` / `-f` on a shared branch. `--force-with-lease` only on your own unmerged feature branch after a rebase.
 - **NEVER** merge your own PR, and never `git branch -D` (unmerged) without an explicit yes from the user.
+- **The only merge path is the reviewer** (below). The agent never runs `gh pr merge` itself — not for its own PR, not for someone else's.
+
+**Independent review — the only way a PR lands:**
+
+1. After `gh pr create`, hand the PR number to the reviewer and nothing else: `bash packages/lab/cardine-review-pr.sh <n>` (setup once: `… setup`). It is a **host** command — a fresh headless profile cannot be created from inside the cage.
+2. The reviewer starts with no chat history and no summary from the author. It reads `gh pr diff`, judges security/correctness/scope, and ends with exactly one line: `STATUS: MERGED | …` (it merged with `--squash --delete-branch`) or `STATUS: REJECTED | …` (it commented the findings).
+3. On `REJECTED`: read the PR comments (`gh pr view <n> --comments`), fix on the same branch, push, and run the reviewer again. **Max 2 rounds**; then stop and ask the user.
+4. Cleanup after a merge: `git checkout main && git pull --ff-only origin main && git branch -d <old-branch>` and `git fetch --prune`.
+5. The reviewer uses the same GitHub account, so "approve" is never a formal GitHub review — it is the merge itself (or a comment). The branch ruleset must not require an approval from another account, or the reviewer cannot merge.
+
+Prefer `--dry-run` while a PR is still being discussed: it never merges and answers `STATUS: APPROVED`/`REJECTED`.
 
 **Mechanism (why this works without a sandbox change):** the `cardine` profile runs with approval `never`, so a prompt is impossible — the permission above is the *conversational* gate, and the cage still holds. Every cage variant of `cardine-bwrap` mounts `~/.ssh` and `~/.gitconfig` read-only and forwards the newest host `ssh-agent` socket that holds a key (a socket without a key is never inherited). The key is passphrase-protected and cannot be decrypted in the cage, so **the agent is required for commit signing as well as push/pull**: `commit.gpgsign=true` + SSH signing means every commit fails without it. The cage prints which agent it forwarded (`cardine-bwrap: ssh-agent …`); if signing fails, that line is the first thing to read. Keys are **read** only: never print, copy or commit key material, never write to `~/.ssh`. `gh` is logged in; the cage mounts `~/.config/gh/hosts.yml` read-only, so `gh pr create`/`gh api` work but `gh auth login` cannot from the cage. The URL rewrite `url.git@github.com:.insteadOf https://github.com/` is deliberate — leave an `https://` remote alone, git already routes it over SSH.
 

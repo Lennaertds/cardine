@@ -1,0 +1,128 @@
+#!/usr/bin/env bash
+# cardine-review-pr.sh — one independent reviewer for one pull request.
+#
+#   bash packages/lab/cardine-review-pr.sh <pr-number> [--dry-run] [--no-notify]
+#
+# The reviewer is a FRESH headless dsh profile (its own session, no chat
+# history): it gets the PR number and packages/lab/prompts/pr-reviewer.md, and
+# nothing from the agent that opened the PR. It either merges
+# (`gh pr merge --squash --delete-branch`) or rejects and comments.
+#
+# This script is a HOST tool: a new dsh profile cannot be created from inside
+# the cage (~/.dsh/profiles is read-only there). Run it from your own
+# terminal. It has two jobs:
+#   setup    create the headless profile + reviewer overlay (idempotent)
+#   review   run the reviewer and report the STATUS line
+#
+# Design notes:
+#   - The reviewer runs under dsh, not under cardine-bwrap. headless mounts its
+#     own sandbox provider; the cardine cage runner cannot nest a second PTY.
+#   - `--dry-run` never merges: the prompt says so and the merge line is
+#     removed from the task.
+#   - Exit status: 0 merged/approved, 1 rejected, 2 setup or run failure.
+set -euo pipefail
+
+SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROFILE_NAME="${CARDINE_REVIEWER_PROFILE:-cardine-reviewer}"
+PROMPT="${SELF_DIR}/prompts/pr-reviewer.md"
+OVERLAY="${SELF_DIR}/prompts/pr-reviewer-profile.patch.yml"
+REPO_ROOT="$(git -C "$SELF_DIR" rev-parse --show-toplevel 2>/dev/null || pwd)"
+
+say() { printf '%s\n' "$*"; }
+die() { printf 'cardine-review-pr: %s\n' "$*" >&2; exit 2; }
+
+setup() {
+    command -v dsh >/dev/null 2>&1 || die "dsh not on PATH"
+    local dir="${DSH_HOME:-$HOME/.dsh}/profiles/${PROFILE_NAME}"
+    # The CLI cannot create a profile in this release (it fails closed on the
+    # mkdir of the profile dir), so the manifest is written here; initProfile
+    # leaves an existing manifest alone.
+    mkdir -p "$dir"
+    if [[ ! -f "$dir/package.json" ]]; then
+        cat >"$dir/package.json" <<EOF
+{
+  "name": "dsh-profile-${PROFILE_NAME}",
+  "private": true,
+  "dependencies": {},
+  "dsh": { "profile": { "bundles": ["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-headless"] } }
+}
+EOF
+        say "created $dir/package.json"
+    fi
+    # The overlay is installed with the repo path filled in, so a moved repo
+    # only needs `setup` again.
+    sed "s#\${REPO_ROOT}#${REPO_ROOT}#g" "$OVERLAY" >"$dir/reviewer.patch.yml"
+    say "wrote $dir/reviewer.patch.yml (repo: $REPO_ROOT)"
+}
+
+run_review() {
+    local pr="${1:?PR number required}"
+    [[ "$pr" =~ ^[0-9]+$ ]] || die "PR number must be numeric, got '$pr'"
+    shift
+    local dry=0 notify=1
+    for arg in "$@"; do
+        case "$arg" in
+            --dry-run) dry=1 ;;
+            --no-notify) notify=0 ;;
+            *) die "unknown option '$arg'" ;;
+        esac
+    done
+    [[ -f "$PROMPT" ]] || die "reviewer prompt missing: $PROMPT"
+    local dir="${DSH_HOME:-$HOME/.dsh}/profiles/${PROFILE_NAME}"
+    [[ -f "$dir/reviewer.patch.yml" ]] || die "reviewer profile missing — run: $0 setup"
+
+    local task
+    task="$(cat "$PROMPT")
+
+PR number: ${pr}
+Repository: ${REPO_ROOT} (origin: $(git -C "$REPO_ROOT" remote get-url origin))
+Base branch: main"
+    if [[ "$dry" -eq 1 ]]; then
+        task+=$'\n\nDRY RUN: inspect only. Never run `gh pr merge`; answer STATUS: APPROVED or STATUS: REJECTED.'
+    fi
+
+    local out rc=0
+    out="$(cd "$REPO_ROOT" && dsh --profile "$PROFILE_NAME" --patch "$dir/reviewer.patch.yml" - <<<"$task" 2>&1)" || rc=$?
+    say "$out"
+    if [[ "$rc" -ne 0 ]]; then
+        notify "$notify" "PR #${pr} reviewer failed (exit ${rc})" \
+            "$(grep '^dsh:' <<<"$out" | tail -1 || true)" critical
+        return 2
+    fi
+    local status
+    status="$(grep -E '^STATUS: (MERGED|REJECTED|APPROVED)' <<<"$out" | tail -1 || true)"
+    if [[ -z "$status" ]]; then
+        notify "$notify" "PR #${pr}: reviewer gave no verdict" "no STATUS line — check the run" critical
+        return 2
+    fi
+    case "$status" in
+        STATUS:\ MERGED*)
+            notify "$notify" "PR #${pr} merged" "${status#*| }"
+            return 0
+            ;;
+        STATUS:\ APPROVED*)
+            notify "$notify" "PR #${pr} approved (dry run)" "${status#*| }"
+            return 0
+            ;;
+        *)
+            notify "$notify" "PR #${pr} rejected" "${status#*| }" critical
+            return 1
+            ;;
+    esac
+}
+
+notify() {
+    local on="$1" title="$2" body="$3" urgency="${4:-normal}"
+    if [[ "$on" -eq 1 ]] && command -v notify-send >/dev/null 2>&1; then
+        notify-send -u "$urgency" "$title" "$body" || true
+    fi
+}
+
+case "${1:-}" in
+    setup) setup ;;
+    ""|-h|--help|help)
+        sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+        exit 0
+        ;;
+    *) run_review "$@" ;;
+esac
