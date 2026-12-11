@@ -48,9 +48,6 @@ cleanup() {
         kill "$LISTENER_PID" 2>/dev/null || true
         wait "$LISTENER_PID" 2>/dev/null || true
     fi
-    if [[ -n "${KEY_FILE:-}" ]]; then
-        rm -f "$KEY_FILE"
-    fi
     if [[ -S "$SOCKET" ]]; then
         rm -f "$SOCKET" 2>/dev/null || true
         log INFO "socket removed: $SOCKET"
@@ -367,16 +364,21 @@ install_daemon() {
 
     mkdir -p "$bin_dir" "$sysd_dir"
 
-    # Copy the daemon binary
+    # Copy the daemon binary. --install from the already installed path
+    # would cp a file onto itself and abort under set -e.
+    local src dest
+    dest="${bin_dir}/llm-gateway-daemon"
     if [[ -f "$self_path" ]]; then
-        cp "$self_path" "${bin_dir}/llm-gateway-daemon"
-        chmod +x "${bin_dir}/llm-gateway-daemon"
-        say "installed: ${bin_dir}/llm-gateway-daemon"
+        src="$self_path"
     else
-        # Self-install if run from PATH
-        cp "$0" "${bin_dir}/llm-gateway-daemon"
-        chmod +x "${bin_dir}/llm-gateway-daemon"
-        say "installed (self-copy): ${bin_dir}/llm-gateway-daemon"
+        src="$0"
+    fi
+    if [[ "$(readlink -f "$src")" == "$(readlink -f "$dest")" ]]; then
+        say "already installed: $dest"
+    else
+        cp "$src" "$dest"
+        chmod +x "$dest"
+        say "installed: $dest"
     fi
 
     # Copy the service file
@@ -413,7 +415,8 @@ self_test() {
     local tmp sock pid py logf
     tmp="$(mktemp -d "${TMPDIR:-/tmp}/cardine-gw.XXXXXX")"
     pid=""
-    trap '[[ -n "${pid:-}" ]] && kill "$pid" 2>/dev/null || true; rm -rf "$tmp"' RETURN
+    # EXIT runs when this process ends. It does not run when call returns.
+    trap '[[ -n "${pid:-}" ]] && kill "$pid" 2>/dev/null || true; rm -rf "$tmp"' EXIT
     mkdir -p "$tmp/dsh"
     printf 'DEEPSEEK_API_KEY=%s\n' 'self-test-key-not-a-secret' >"$tmp/dsh/.env"
     chmod 600 "$tmp/dsh/.env"
@@ -472,6 +475,7 @@ self_test() {
     kill "$pid" 2>/dev/null || true
     wait "$pid" 2>/dev/null || true
     rm -rf "$tmp"
+    trap - EXIT
     echo "llm-gateway-daemon: self-test green"
 }
 

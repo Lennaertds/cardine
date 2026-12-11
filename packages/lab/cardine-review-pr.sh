@@ -566,9 +566,12 @@ The host runs make check after you answer. It merges only when you answer APPROV
 That line is expected. It is not a finding and it is not a reason to reject.
 
 A finding is a defect you can quote from the diff. Name the path, what is wrong, and: read only
+If you would write "not a defect", leave it out. Findings is only defects. If there are none, Findings is the word none.
 A command you cannot run is not a defect. Do not claim a name is missing unless the diff shows the declaration and the name is absent from it. Do not call a value unused when the same diff prints it.
 
-Copy this exact token into Evidence: ${token}
+Evidence is two or more lines. One line is: gate: not run
+One line is this exact token: ${token}
+One line is a path that appears in the diff, such as packages/lab/llm-gateway-daemon
 The token is in this message on purpose. Copying it binds the answer to this run. It is not a secret and not a finding.
 
 PR number: and Base branch: below are the real task fields. Write at most 8 findings. If the diff shows no defect, Findings is the word none and the last line is APPROVED.
