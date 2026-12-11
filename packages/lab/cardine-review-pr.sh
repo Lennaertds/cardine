@@ -105,7 +105,8 @@ Base branch: main"
         task+=$'\n\nDRY RUN: inspect only. Never run `gh pr merge`; answer STATUS: APPROVED or STATUS: REJECTED.'
     fi
 
-    local out rc=0
+    local out rc=0 started ended
+    started="$(date +%s)"
     # The DeepInfra route lives in the shared patch, not in any profile: without
     # it the reviewer falls back to the bundled DeepSeek catalog and the
     # DeepInfra key is rejected (AUTH, measured 2026-12-11).
@@ -114,8 +115,9 @@ Base branch: main"
     out="$(cd "$REPO_ROOT" && dsh --profile "$PROFILE_NAME" \
         --patch "$shared" \
         --patch "$dir/reviewer.patch.yml" - <<<"$task" 2>&1)" || rc=$?
+    ended="$(date +%s)"
     say "$out"
-    write_log "$pr" "$dry" "$task" "$out" "$rc"
+    write_log "$pr" "$dry" "$task" "$out" "$rc" "$((ended - started))"
     if [[ "$rc" -ne 0 ]]; then
         notify "$notify" "PR #${pr} reviewer failed (exit ${rc})" \
             "$(grep '^dsh:' <<<"$out" | tail -1 || true)" critical
@@ -147,7 +149,7 @@ Base branch: main"
 # and a false one can be spotted later. The log is the transcript, not a
 # summary: nothing is rewritten on the way in.
 write_log() {
-    local pr="$1" dry="$2" task="$3" out="$4" rc="$5"
+    local pr="$1" dry="$2" task="$3" out="$4" rc="$5" secs="$6"
     local log_dir="$REPO_ROOT/docs/work/reviews"
     local stamp log verdict
     stamp="$(date -u +%Y-%m-%dT%H-%M-%SZ)"
@@ -160,6 +162,7 @@ write_log() {
         printf -- '- **Commit:** %s\n' "$(git -C "$REPO_ROOT" rev-parse HEAD)"
         printf -- '- **Branch:** %s\n' "$(git -C "$REPO_ROOT" symbolic-ref --short HEAD 2>/dev/null || echo detached)"
         printf -- '- **Exit code:** %s\n' "$rc"
+        printf -- '- **Duration:** %ss\n' "$secs"
         printf -- '- **Verdict:** %s\n\n' "${verdict:-none}"
         printf '## Task handed to the reviewer\n\n```\n%s\n```\n\n' "$task"
         printf '## Transcript\n\n```\n%s\n```\n' "$out"
