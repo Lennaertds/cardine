@@ -82,7 +82,7 @@ Two paths, same protocol (`tmp/review/pr<n>.request` → `pr<n>.transcript` → 
 ### Automated path — `cardine-review-pr.sh auto <n>`
 
 1. After `gh pr create`, run `cardine-review-pr.sh auto <n> [--dry-run]`.
-2. The script writes `tmp/review/pr<n>.request`, reads the PR diff (`gh pr diff`), runs `make check`, builds the full prompt, and sends it to the LLM gateway socket (`$CARDINE_LLM_SOCKET`). The daemon on the host reads `~/.dsh/.env`, calls the DeepSeek API, and returns the model's verdict — the key never enters the cage.
+2. The script writes `tmp/review/pr<n>.request` once, reads the PR diff (`gh pr diff`), builds the prompt (the diff is in it; `make check` is not), and sends it to the LLM gateway socket (`$CARDINE_LLM_SOCKET`). The daemon on the host reads `~/.dsh/.env`, calls the DeepInfra API, and returns the model's verdict — the key never enters the cage.
 3. The gate (`cardine-review-gate.sh --mode auto`) validates the transcript structure and runs `make check` on the host.
 4. `review-decision.sh` decides: `APPROVED` + host gate green + not `--dry-run` → the runner merges (`gh pr merge --squash --delete-branch`); `REJECTED` → the runner posts the findings as a PR comment.
 5. Read the exit code (0 merged, 3 approved-but-held, 1 rejected, 2 failed). On `REJECTED`: fix, push, re-run. **Max 2 rounds**, then ask the user.

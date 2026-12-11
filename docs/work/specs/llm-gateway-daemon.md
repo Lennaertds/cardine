@@ -77,19 +77,19 @@ and `docker.sock` (runs containers without exposing the daemon's state).
 
 A bash script that:
 
-1. Reads `DSH_HOME/.env` (default `~/.dsh/.env`) at startup, or falls back to
-   the `DEEPSEEK_API_KEY` env var (for testing).
+1. Requires `DEEPSEEK_API_KEY` as a line in `DSH_HOME/.env` (default
+   `~/.dsh/.env`). The bash parent does not load the key. Python reads the file.
 2. Opens a Unix socket at `~/.dsh/run/llm-gateway.sock` (configurable via
    `$LLM_GATEWAY_SOCKET_DIR`).
 3. Accepts one JSON request per connection: `{"prompt": "..."}`.
-4. Uses **Python** as the socket listener (always available). It accepts one
-   HTTP request from `curl --unix-socket` (or one raw JSON blob) and passes
-   only the body to `--handle`. Debian's `nc -e` is not used: the help text
+4. Uses **Python** as the socket listener. It accepts one HTTP request from
+   `curl --unix-socket` (or one raw JSON blob) and parses the body itself.
+   There is no `--handle` process. Debian's `nc -e` is not used: the help text
    lists `-e` and the binary rejects it.
-5. Calls the DeepInfra OpenAI-compatible API via `curl` (`API_URL` is
+5. Calls the DeepInfra OpenAI-compatible API with Python `urllib` (`API_URL` is
    `api.deepinfra.com`). The variable is still `DEEPSEEK_API_KEY` because that
-   is the name already stored in `~/.dsh/.env`. The header is not a `curl`
-   argument. The JSON payload is built by Python.
+   is the name already stored in `~/.dsh/.env`. The key is not a process
+   argument. Python builds the JSON payload.
 6. Returns the model's response as JSON: `{"text": "..."}` or `{"error": "..."}`.
 7. Rejects any request where `prompt` exceeds `MAX_PROMPT_LENGTH` (200k chars).
 8. Logs to `~/.local/share/llm-gateway/daemon.log` — only timestamps and
@@ -226,8 +226,10 @@ New gate mode: when the source is an automated (API) review, check:
    reviewer that a missing command is a rejection made every fresh call fail.
    The gate checks `## Findings`, `## Evidence`, `STATUS:`, one diff path cited
    in Evidence, and that same token.
-2. **Host `make check`** — already runs, unchanged.
+2. **Host `make check`** — runs in the gate, not in the prompt.
 3. **No error events** — unchanged.
+4. **Exit code.** A clean REJECTED exits 0, so the decision can say the
+   reviewer rejected. Exit 1 means the transcript structure failed or `make check` was red.
 
 The gate gets a new flag `--mode auto` that switches to prompt-content validation
 instead of tool-call counting. When `--mode auto` is passed:
@@ -302,8 +304,9 @@ No changes. The pure function already handles all verdicts and gate exits.
   fallback when the daemon is not running or when a human wants to review
   manually.
 - The cage's `~/.dsh/.env` mask stays: `--ro-bind "$mask_file"`.
-- The gate and decision functions keep their existing behaviour — the new
-  `--mode auto` flag is opt-in.
+- `review-decision.sh` keeps its existing behaviour. `--mode auto` is opt-in.
+  In that mode a clean REJECTED exits 0 from the gate; a failed structure
+  check or a red `make check` still exits 1.
 - No new secrets, config files, or env vars in the repo. The daemon reads the
   existing `~/.dsh/.env`.
 

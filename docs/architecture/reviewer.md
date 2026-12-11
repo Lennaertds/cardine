@@ -113,11 +113,12 @@ Requires the LLM gateway daemon to be running on the host. The agent calls the
 model via a Unix socket — the key stays in the daemon, never enters the cage.
 
 1. The agent runs `cardine-review-pr.sh auto <n> [--dry-run]`.
-2. The script writes `tmp/review/pr<n>.request`, reads the PR diff (`gh pr diff
-   <n>`) and runs `make check`.
-3. It builds the full prompt (request text + diff + `make check` output) and
-   sends it to `$CARDINE_LLM_SOCKET` via `curl --unix-socket`.
-4. The daemon calls the DeepSeek API with the key; returns the model response.
+2. The script reads the PR diff (`gh pr diff <n>`) and writes
+   `tmp/review/pr<n>.request` once. That file is the prompt. `make check` is
+   not in it.
+3. It sends the prompt to `$CARDINE_LLM_SOCKET` via `curl --unix-socket`.
+4. The daemon calls the DeepInfra API with urllib and the key, and returns the
+   model response. The key stays on the host.
 5. The script writes the response to `tmp/review/pr<n>.transcript`.
 6. The gate runs with `--mode auto` — validates transcript structure instead of
    counting tool calls. Host `make check` still runs.
