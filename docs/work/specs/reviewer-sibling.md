@@ -99,3 +99,7 @@ Deleted in #12: `prompts/pr-reviewer-profile.patch.yml` (the overlay),
 - Do not pass secrets through the agent to make the reviewer work.
 - Do not put hand-off files in `$XDG_RUNTIME_DIR`.
 - Do not let the reviewer merge: its answer is a *proposal*.
+
+## Reviewer smoke test
+
+A one-line marker so the reviewer has a real PR to judge: it changes nothing but this line, and it is deleted again after the test.
