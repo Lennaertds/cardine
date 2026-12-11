@@ -105,19 +105,34 @@ Base branch: main"
         task+=$'\n\nDRY RUN: inspect only. Never run `gh pr merge`; answer STATUS: APPROVED or STATUS: REJECTED.'
     fi
 
-    local out rc=0 started ended
+    local out rc=0 started ended events
+    local gate="${SELF_DIR}/cardine-review-gate.sh"
     started="$(date +%s)"
+    events="$(mktemp "${TMPDIR:-/tmp}/cardine-review.XXXXXX")"
     # The DeepInfra route lives in the shared patch, not in any profile: without
     # it the reviewer falls back to the bundled DeepSeek catalog and the
     # DeepInfra key is rejected (AUTH, measured 2026-12-11).
     local shared="${DSH_HOME:-$HOME/.dsh}/shared/models.patch.yml"
     [[ -f "$shared" ]] || die "no shared model patch at $shared — the reviewer would use the wrong provider"
+    # --json: the event stream is what proves the reviewer actually ran
+    # something. The final text event is the answer, so stdout stays readable.
     out="$(cd "$REPO_ROOT" && dsh --profile "$PROFILE_NAME" \
         --patch "$shared" \
-        --patch "$dir/reviewer.patch.yml" - <<<"$task" 2>&1)" || rc=$?
+        --patch "$dir/reviewer.patch.yml" --json - <<<"$task" 2>&1)" || rc=$?
     ended="$(date +%s)"
+    printf '%s\n' "$out" >"$events"
     say "$out"
-    write_log "$pr" "$dry" "$task" "$out" "$rc" "$((ended - started))"
+    ( write_log "$pr" "$dry" "$task" "$out" "$rc" "$((ended - started))" )
+    local log_path="$REPO_ROOT/docs/work/reviews/$(ls -t "$REPO_ROOT/docs/work/reviews" | grep -- "-pr${pr}.md$" | head -1)"
+    # The deterministic half: tool-call count plus the gate run on the host.
+    # It never touches the branch; it only decides whether an automatic merge
+    # is allowed, and the caller reads that from its exit code.
+    if bash "$gate" "$((ended - started))" "$log_path" "$events" "$log_path"; then
+        say "gate: auto-merge allowed"
+    else
+        say "gate: automatic merge NOT allowed — see the Gate block in the log"
+    fi
+    rm -f "$events"
     if [[ "$rc" -ne 0 ]]; then
         notify "$notify" "PR #${pr} reviewer failed (exit ${rc})" \
             "$(grep '^dsh:' <<<"$out" | tail -1 || true)" critical
@@ -167,7 +182,7 @@ write_log() {
         printf '## Task handed to the reviewer\n\n```\n%s\n```\n\n' "$task"
         printf '## Transcript\n\n```\n%s\n```\n' "$out"
     } >"$log"
-    say "log: ${log#"$REPO_ROOT"/}"
+    say "log: ${log#"$REPO_ROOT"/}" >&2
 }
 
 notify() {

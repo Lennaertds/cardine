@@ -56,8 +56,8 @@ Default: the agent **reads** git (`status`, `log`, `diff`, `fetch`) and **pulls*
 
 - **NEVER** commit directly to `main` or `master`, and never `git push origin main`.
 - **NEVER** `git push --force` / `-f` on a shared branch. `--force-with-lease` only on your own unmerged feature branch after a rebase.
-- **NEVER** merge your own PR, and never `git branch -D` (unmerged) without an explicit yes from the user.
-- **The only merge path is the reviewer** (below). The agent never runs `gh pr merge` itself — not for its own PR, not for someone else's.
+- **NEVER** `git branch -D` (unmerged) without an explicit yes from the user.
+- **The only merge path is the reviewer** (below). Only a run whose Gate block says `Auto-merge allowed: yes` may be followed by `gh pr merge --squash --delete-branch`; any other merge is a human's.
 
 **Independent review — the only way a PR lands:**
 
@@ -67,7 +67,7 @@ Default: the agent **reads** git (`status`, `log`, `diff`, `fetch`) and **pulls*
 4. Cleanup after a merge: `git checkout main && git pull --ff-only origin main && git branch -d <old-branch>` and `git fetch --prune`.
 5. The reviewer uses the same GitHub account, so "approve" is never a formal GitHub review — it is the merge itself (or a comment). The branch ruleset must not require an approval from another account, or the reviewer cannot merge.
 
-Prefer `--dry-run` while a PR is still being discussed: it never merges and answers `STATUS: APPROVED`/`REJECTED`. Every run writes its transcript to `docs/work/reviews/<timestamp>-pr<n>.md` — that file is the proof, read it before trusting a verdict, and never treat a verdict with no evidence block as a review.
+Prefer `--dry-run` while a PR is still being discussed: it never merges and answers `STATUS: APPROVED`/`REJECTED`. Every run writes its transcript to `docs/work/reviews/<timestamp>-pr<n>.md`, and `cardine-review-gate.sh` appends a **Gate** block from the `--json` stream and a `make check` run on the host. Auto-merge is allowed **only** when that block says `Auto-merge allowed: yes` — the reviewer must have made tool calls, the host gate must be green, the run must show no errors and the verdict must be `MERGED`/`APPROVED`. An `APPROVED` without tool calls is a fiction and blocks the merge (measured on PR #6). The agent runs the reviewer, reads the Gate block, and only then merges — with `gh pr merge --squash --delete-branch` — when the block allows it.
 
 **Mechanism (why this works without a sandbox change):** the `cardine` profile runs with approval `never`, so a prompt is impossible — the permission above is the *conversational* gate, and the cage still holds. Every cage variant of `cardine-bwrap` mounts `~/.ssh` and `~/.gitconfig` read-only and forwards the newest host `ssh-agent` socket that holds a key (a socket without a key is never inherited). The key is passphrase-protected and cannot be decrypted in the cage, so **the agent is required for commit signing as well as push/pull**: `commit.gpgsign=true` + SSH signing means every commit fails without it. The cage prints which agent it forwarded (`cardine-bwrap: ssh-agent …`); if signing fails, that line is the first thing to read. Keys are **read** only: never print, copy or commit key material, never write to `~/.ssh`. `gh` is logged in; the cage mounts `~/.config/gh/hosts.yml` read-only, so `gh pr create`/`gh api` work but `gh auth login` cannot from the cage. The URL rewrite `url.git@github.com:.insteadOf https://github.com/` is deliberate — leave an `https://` remote alone, git already routes it over SSH.
 
