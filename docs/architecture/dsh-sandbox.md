@@ -83,7 +83,7 @@ Tools run in the **dsh host process**; only the shell route goes through the run
 | `/etc` | **`--tmpfs`**: writable per cage, disappears with it (a write there is neither a leak nor a boundary) |
 | `/tmp` | bound to a private host dir, cleaned on exit |
 | workspace (dsh's own `--bind` of `workspaceRoot`) | so a write lands on the host immediately |
-| `~/Documents` when the caller bound no workspace | **`--ro-bind`**: visible (sibling repos), not writable. Until 2026-12-11 an rw fallback bind at this path *overrode* the workspace bind (last mount wins), so the shell could write all of `~/Documents`; measured: `printf x > ../sibling/tmp-write-probe.txt` exit 0 from a cage shell. |
+| `~/Documents` when the caller bound no workspace (cardine profile fallback) | **`--bind`** (rw): the workspace write surface when dsh did not provide one. Only `--ro-bind` when `CARDINE_BWRAP_READONLY=1` (reviewer profile). See [cardine-bwrap](../../packages/lab/cardine-bwrap). |
 | `~/.dsh/profiles` | read-only |
 | `~/.ssh`, `~/.secrets`, `~/.aws`, `~/Documents` outside the workspace | **not mounted at all** (§ the `cardine` profile re-opens `~/.ssh` rw and `~/.gitconfig` ro — git doors, 2026-11-30) |
 | ordinary `/dev/*` device nodes | `--dev /dev` then **re-bound from the host** (a bare `--dev` in the user namespace mknod's them as `nobody`) |

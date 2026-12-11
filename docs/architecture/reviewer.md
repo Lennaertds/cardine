@@ -115,7 +115,7 @@ must both see it — that is why it is not in `/run/user`.
    a **background job**. It writes `tmp/review/pr<n>.request` (the task: PR,
    base, branch rule, the exact transcript path) and polls for the transcript.
    A `.waiting` marker file signals that someone is waiting.
-2. The **human** opens `DeepSeek Harness (cardine-reviewer)` in Zed (profiled
+2. The **human** opens `DeepSeek Harness (cardine-reviewer)` in Zed (profile
    installed once with `setup`). This sibling agent starts from zero — its own
    key, its own rules (`prompts/cardine-reviewer.AGENTS.md`), its own session.
    It reads `tmp/review/pr<n>.request` and writes its three-block verdict to

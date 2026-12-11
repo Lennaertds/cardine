@@ -1,44 +1,28 @@
 #!/usr/bin/env bash
 # cardine-review-pr.sh — one independent reviewer for one pull request.
 #
-#   bash packages/lab/cardine-review-pr.sh review <n> [--dry-run] [--wait=<secs>]
-#                                       # start a reviewer subagent, wait, judge, act
-#   bash packages/lab/cardine-review-pr.sh start <n> [--dry-run]   # request + wait + decide
+#   bash packages/lab/cardine-review-pr.sh start <n> [--dry-run] [--wait=<secs>]
+#                                       # request + wait + judge + act
 #   bash packages/lab/cardine-review-pr.sh wait <n> [--dry-run]    # wait again
 #   bash packages/lab/cardine-review-pr.sh <n> [--dry-run]         # run it inline (host terminal)
 #   bash packages/lab/cardine-review-pr.sh setup                   # install the rules once
 #
-# TWO WAYS TO RUN, ONE PROTOCOL:
-#   review  — an agent calls it. It writes the request and WAITS (a background
-#             job; it exits with the decision). The agent then delegates the
-#             request to a subagent with its own prompt, and the subagent writes
-#             tmp/review/pr<n>.transcript. Exit: 0 merged, 3 approved but not
-#             merged, 1 rejected, 2 failed — the agent never merges itself.
-#   <n>     — a host terminal with a writable ~/.dsh (the merge path that does
-#             not depend on a model). Reserved for the user and the scripts,
-#             never for the agent: the agent cannot boot dsh (EROFS on
-#             ~/.dsh/profiles).
-# Under both: the reviewer is a role, not a second harness — prompts/
-# pr-reviewer.md + one file installed as the profile's AGENTS.md
-# (prompts/cardine-reviewer.AGENTS.md). Same cage, same tools, same writes.
+# ONE PATH, ONE PROTOCOL:
+#   start — an agent calls it. It writes the request and WAITS (a background
+#           job; it exits with the decision). A Zed sibling
+#           (`DeepSeek Harness (cardine-reviewer)`) reads the request and writes
+#           tmp/review/pr<n>.transcript.
+#   <n>   — a host terminal with a writable ~/.dsh (the merge path that does
+#           not depend on a model). Reserved for the user and the scripts,
+#           never for the agent: the agent cannot boot dsh (EROFS on
+#           ~/.dsh/profiles).
+# Under both: the reviewer is a role, not a second harness — the same
+# pr-reviewer.md + one file installed as the profile's AGENTS.md.
+# The subagent path was attempted (PR #14 round 1) and measured to be blocked:
+# dsh disables the `subagent` tool at delegation depth 1. The reviewer must be
+# a sibling, not a subagent.
 #
-# The key is in ~/.dsh/.env; dsh reads it at boot and the cage masks it, so
-# nothing the agent spawns as a process has it. That is why `review` does not
-# spawn the reviewer: it delegates a task to a subagent, which runs as a model
-# session of the agent that called it, with no key of its own. The terminal
-# path starts a Zed sibling instead, where the host has the key. No key is ever
-# forwarded either way.
-#
-# How they talk: two files in tmp/review/ (in the repo, gitignored, visible to
-# bash AND the file tools). `start` writes pr<n>.request and waits for
-# pr<n>.transcript, then gates and decides. Nothing else crosses.
-#
-# The reviewer never merges. review-decision.sh merges only on APPROVED + a
-# green host gate + no --dry-run; the merge happens in `wait`, which is the
-# reviewer's caller (the caller's user for a subagent), not the reviewer.
-#
-# Exit status: 0 merged, 3 approved but held (dry run or a red gate — read the
-#              Decision line), 1 rejected, 2 setup or run failure.
+# Exit status: 0 merged, 3 approved but held (dry run or a red gate), 1 rejected, 2 setup failure.
 set -euo pipefail
 
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -351,7 +335,7 @@ cmd_request() {
     if [[ -e "$dir/pr${pr}.waiting" ]]; then
         say "next: the caller is waiting on $transcript; it judges and acts when the file lands"
     else
-        say "next: hand that file to a reviewer subagent — subagent(prompt: \"Read $dir/pr${pr}.request and do exactly what it says. Write your entire answer to $transcript.\") — then run: bash $0 wait $pr"
+        say "next: open DeepSeek Harness (cardine-reviewer) in Zed, read $dir/pr${pr}.request, write your answer to $transcript"
     fi
 }
 
@@ -483,7 +467,7 @@ case "${1:-}" in
     request) shift; cmd_request "$@" ;;
     wait) shift; cmd_wait "$@" ;;
     start) shift; cmd_start "$@" ;;
-    review) shift; cmd_start "$@" ;;
+    review) die "'review' is dead — use 'start' instead. The subagent path is blocked at delegation depth 1; the reviewer must be a Zed sibling." ;;
     from-transcript) shift; cmd_from_transcript "$@" ;;
     ""|-h|--help|help)
         sed -n '2,30p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
