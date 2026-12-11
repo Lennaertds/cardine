@@ -599,7 +599,8 @@ EOF
 build_auto_prompt() {
     local pr="$1" task="$2"
     local diff_output fence
-    diff_output="$(gh pr diff "$pr" 2>/dev/null || echo "failed to get diff")"
+    diff_output="$(gh pr diff "$pr" 2>/dev/null)" || die "cannot read the diff of PR #$pr (gh pr diff)"
+    [[ "$diff_output" == *"diff --git "* ]] || die "PR #$pr diff has no files"
     fence="$(md_fence "$diff_output")"
     printf '%s\n\n## PR diff\n\n%s\n%s\n%s\n' "$task" "$fence" "$diff_output" "$fence"
 }

@@ -48,6 +48,8 @@ EOF
     rc=$?
     set -e
     [[ "$rc" -ne 0 ]] || { echo "cardine-review-gate: invented evidence was accepted" >&2; exit 1; }
+    grep -q 'evidence cites no path from the diff' "$dir/log.md" || { echo "cardine-review-gate: invented evidence failed for the wrong reason" >&2; exit 1; }
+    grep -q 'does not contain this run'"'"'s gate token' "$dir/log.md" || { echo "cardine-review-gate: missing token was not reported" >&2; exit 1; }
     cat >"$dir/pr.transcript" <<'EOF'
 ## Findings
 none
@@ -62,6 +64,7 @@ EOF
     rc=$?
     set -e
     [[ "$rc" -ne 0 ]] || { echo "cardine-review-gate: a different token was accepted" >&2; exit 1; }
+    grep -q 'does not contain this run'"'"'s gate token' "$dir/log.md" || { echo "cardine-review-gate: wrong token failed for another reason" >&2; exit 1; }
     cat >"$dir/pr.transcript" <<'EOF'
 ## Findings
 1. packages/lab/llm-gateway-daemon:1 — ok
@@ -71,7 +74,11 @@ EOF
 STATUS: APPROVED | ok
 EOF
     : >"$dir/log.md"
+    set +e
     CARDINE_GATE_SKIP_MAKE=1 bash "$0" 0 "$dir/log.md" - "$dir/pr.transcript" --mode auto >/dev/null
+    rc=$?
+    set -e
+    [[ "$rc" -eq 0 ]] || { echo "cardine-review-gate: a matching token and path was rejected" >&2; exit 1; }
     rm -rf "$dir"
     echo "cardine-review-gate: self-test green"
     exit 0
@@ -185,6 +192,12 @@ if [[ "$mode" == "auto" ]]; then
     if [[ ! -f "$request" ]]; then
         reasons+=("request file missing — the automated reviewer had no diff to judge")
     else
+        token="$(grep -oE 'gate-[0-9a-f]{16}' "$request" | head -1 || true)"
+        if [[ -z "$token" ]]; then
+            reasons+=("request has no gate token — the prompt was not built by auto")
+        elif ! grep -qF -- "$token" <<<"$evidence"; then
+            reasons+=("evidence does not contain this run's gate token")
+        fi
         mapfile -t diff_files < <(grep -E '^diff --git ' "$request" | sed -E 's|^diff --git a/([^ ]+).*|\1|' | sort -u)
         if [[ ${#diff_files[@]} -lt 1 ]]; then
             reasons+=("request has no diff --git paths")
@@ -198,12 +211,6 @@ if [[ "$mode" == "auto" ]]; then
             # still has to show it looked at the diff; it does not have to
             # name every file.
             [[ "$cited" -ge 1 ]] || reasons+=("evidence cites no path from the diff")
-            token="$(grep -oE 'gate-[0-9a-f]{16}' "$request" | head -1 || true)"
-            if [[ -z "$token" ]]; then
-                reasons+=("request has no gate token — the prompt was not built by auto")
-            elif ! grep -qF -- "$token" <<<"$evidence"; then
-                reasons+=("evidence does not contain this run's gate token")
-            fi
         fi
     fi
 elif [[ "${tool_calls:-0}" -lt 3 ]]; then
