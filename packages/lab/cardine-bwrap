@@ -249,7 +249,7 @@ fi
 if [[ -S "$DOCKER_SOCK" && -w "$DOCKER_SOCK" ]]; then
   # Zorg dat de oudermap in de kooi bestaat (bwrap maakt geen tussendirs).
   add_dirs "/var/run"
-  args+=(--ro-bind "$DOCKER_SOCK" "$DOCKER_SOCK")
+  args+=(--bind "$DOCKER_SOCK" "$DOCKER_SOCK")
 else
   echo "cardine-bwrap: docker.sock bestaat/draait niet op de host ($DOCKER_SOCK)." >&2
   echo "cardine-bwrap: start Docker op de host en probeer opnieuw, bv." >&2
