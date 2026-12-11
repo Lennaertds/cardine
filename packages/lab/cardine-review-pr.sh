@@ -8,20 +8,29 @@
 # nothing from the agent that opened the PR. It either merges
 # (`gh pr merge --squash --delete-branch`) or rejects and comments.
 #
-# This script needs a writable ~/.dsh: the dsh boot writes cordis.yml into the
-# profile dir on every start. That is why it runs from your terminal, and why
-# the agent cannot start the reviewer from inside its cage. It has two jobs:
-#   setup    create the headless profile + reviewer overlay (idempotent)
-#   review   run the reviewer and report the STATUS line
+# Two ways to run the same reviewer, and it is ONE agent either way:
+#   review <n>             start it right here (needs a writable ~/.dsh: the
+#                          dsh boot writes cordis.yml into the profile dir, so
+#                          this cannot run from inside the agent's cage).
+#   request <n>            write the task to the hand-off folder, for a
+#                          SIBLING started by Zed ('DeepSeek Harness
+#                          (cardine-reviewer)'); it writes .transcript back.
+#   from-transcript <n>    judge that transcript: gate, decision, log.
+#   setup                  install the profile + reviewer overlay (idempotent)
+# The two paths build the task with the same function, so they review the same
+# thing. Neither this script nor the caller ever holds the API key: a sibling
+# boots like the agent's own server does and reads ~/.dsh/.env itself.
 #
 # Design notes:
 #   - The reviewer runs under dsh, not under cardine-bwrap. headless mounts its
 #     own sandbox provider; the cardine cage runner cannot nest a second PTY.
-#   - The reviewer inherits DEEPSEEK_API_KEY from the caller and nothing else:
-#     a cage strips .env, so the key can only come from the parent process.
+#   - No key is forwarded. The cage masks ~/.dsh/.env with an empty file, so
+#     neither the agent nor anything it spawns can see the key — that is the
+#     point. The reviewer gets it from dsh at boot, like every other agent.
 #   - `--dry-run` never merges: the prompt says so and the merge line is
 #     removed from the task.
-#   - Exit status: 0 merged/approved, 1 rejected, 2 setup or run failure.
+#   - `review` may merge (Decision block); `request`/`from-transcript` never do.
+#   - Exit status: 0 approved, 1 rejected, 2 setup or run failure.
 set -euo pipefail
 
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -108,22 +117,9 @@ run_review() {
     cmp -s "$PROFILE_INSTRUCTIONS" "$dir/AGENTS.md" 2>/dev/null \
         || die "reviewer AGENTS.md missing or stale — run: $0 setup"
 
-    # The base is the PR's own base branch, not a guess: a stacked PR (#8 on
-    # feat/sandbox-git-doors) was reviewed against main and the reviewer would
-    # have called the stack's own commits "unrelated edits".
-    local base
-    base="$(gh pr view "$pr" --json baseRefName -q .baseRefName 2>/dev/null || true)"
-    [[ -n "$base" ]] || die "cannot read the base branch of PR #$pr (gh pr view) — is the PR open?"
-
-    local task
-    task="$(cat "$PROMPT")
-
-PR number: ${pr}
-Repository: ${REPO_ROOT} (origin: $(git -C "$REPO_ROOT" remote get-url origin))
-Base branch: ${base}"
-    if [[ "$dry" -eq 1 ]]; then
-        task+=$'\n\nDRY RUN: inspect only. Answer STATUS: APPROVED or STATUS: REJECTED.'
-    fi
+    local base task
+    base="$(pr_base "$pr")"
+    task="$(build_task "$pr" "$base" "$dry")"
 
     local out rc=0 started ended events
     local gate="${SELF_DIR}/cardine-review-gate.sh"
@@ -141,20 +137,14 @@ Base branch: ${base}"
     # (measured 2026-12-11: "truncated":true on the PR diff). The gate counts
     # tool calls from the `tool_call` card by default, not from that stream.
     #
-    # The key: a cage strips .env, so the reviewer cannot find the API key by
-    # itself — it can only inherit it from the process that starts it. The
-    # agent's cage DOES have it in its environment (that is how the agent
-    # thinks), so exactly that one variable is handed over; everything else
-    # (SSH_AUTH_SOCK, the rest of the env) stays with the caller.
-    # Not "you started it wrong": the key normally lives only inside the agent's
-    # cage (the dsh process that the Zed agent server started), so a plain
-    # terminal has no way to see it. Say where it can come from, in order.
-    [[ -n "${DEEPSEEK_API_KEY:-}" ]] || die "no DEEPSEEK_API_KEY in this environment — the reviewer cannot reach the model without it. Give this shell one of:
-  - ask the agent: 'run the reviewer for PR $pr' (its cage has the key);
-  - key file:  printf 'DEEPSEEK_API_KEY=%s\\n' '<key>' > ${DSH_HOME:-$HOME/.dsh}/.env && chmod 600 ${DSH_HOME:-$HOME/.dsh}/.env   (dsh reads it at boot; also fixes every other headless run);
-  - one shot:  DEEPSEEK_API_KEY=<key> bash $0 $pr"
-    out="$(cd "$REPO_ROOT" && DEEPSEEK_API_KEY="$DEEPSEEK_API_KEY" \
-        dsh --profile "$PROFILE_NAME" \
+    # The key is NOT forwarded, deliberately. The reviewer is a *sibling*:
+    # `dsh --profile cardine-reviewer` started by Zed boots once, the same
+    # way the agent's own server did, and reads ~/.dsh/.env itself. Nothing
+    # in this script ever holds or passes the key, and the cage never needs to.
+    # A caller that has no key (a plain terminal) uses the sibling instead:
+    #   `request` writes the task file, the Zed entry runs the reviewer, and
+    #   `from-transcript` judges what it wrote. See the "Two ways to run" note.
+    out="$(cd "$REPO_ROOT" && dsh --profile "$PROFILE_NAME" \
         --patch "$shared" \
         --patch "$dir/reviewer.patch.yml" - <<<"$task" 2>&1)" || rc=$?
     ended="$(date +%s)"
@@ -273,10 +263,115 @@ notify() {
     fi
 }
 
+# The base is the PR's own base branch, not a guess: a stacked PR (#8 on
+# feat/sandbox-git-doors) was reviewed against main and the reviewer would
+# have called the stack's own commits "unrelated edits". gh works from inside
+# the cage (hosts.yml is bound read-only), so this needs no key.
+pr_base() {
+    local pr="$1" base
+    base="$(gh pr view "$pr" --json baseRefName -q .baseRefName 2>/dev/null || true)"
+    [[ -n "$base" ]] || die "cannot read the base branch of PR #$pr (gh pr view) — is the PR open?"
+    printf '%s\n' "$base"
+}
+
+# One task text for both ways to run: the direct `dsh` call here, and the
+# request file a sibling picks up. If these ever differ, the two paths review
+# different things.
+build_task() {
+    local pr="$1" base="$2" dry="$3" task
+    task="$(cat "$PROMPT")
+
+PR number: ${pr}
+Repository: ${REPO_ROOT} (origin: $(git -C "$REPO_ROOT" remote get-url origin))
+Base branch: ${base}"
+    if [[ "$dry" -eq 1 ]]; then
+        task+=$'\n\nDRY RUN: inspect only. Answer STATUS: APPROVED or STATUS: REJECTED.'
+    fi
+    printf '%s\n' "$task"
+}
+
+# The hand-off folder lives INSIDE the repo (tmp/ is gitignored): every layer
+# can see it — the agent's bash, the agent's read tool, and the uncaged sibling
+# on the host. Measured 2026-12-11: $XDG_RUNTIME_DIR was writable by bash but
+# invisible to the agent's own file tools, so a shared /tmp lost half the loop.
+request_dir() {
+    local d="${CARDINE_REVIEW_DIR:-${REPO_ROOT}/tmp/review}"
+    mkdir -p "$d" 2>/dev/null || die "cannot create $d — set CARDINE_REVIEW_DIR to a writable folder"
+    printf '%s\n' "$d"
+}
+
+# The sibling protocol, one file per request, no IPC and no steering:
+#   <dir>/pr<n>.request   the exact task text (what a headless run would get)
+#   <dir>/pr<n>.transcript what the reviewer printed — the sibling's answer
+# Neither side holds the other's key: the reviewer boots with ~/.dsh/.env, and
+# this side never reads it.
+cmd_request() {
+    local pr="${1:?PR number required}" dry=0
+    shift
+    for arg in "$@"; do
+        case "$arg" in
+            --dry-run) dry=1 ;;
+            *) die "unknown option '$arg'" ;;
+        esac
+    done
+    [[ "$pr" =~ ^[0-9]+$ ]] || die "PR number must be numeric, got '$pr'"
+    local base task dir
+    base="$(pr_base "$pr")"
+    task="$(build_task "$pr" "$base" "$dry")"
+    dir="$(request_dir)"
+    printf '%s\n' "$task" >"$dir/pr${pr}.request"
+    rm -f "$dir/pr${pr}.transcript"
+    say "request: $dir/pr${pr}.request"
+    say "next: run the reviewer in Zed (agent 'DeepSeek Harness (cardine-reviewer)'):"
+    say "      read that file, do what it says, and write your whole answer to"
+    say "      $dir/pr${pr}.transcript"
+    say "then: bash $0 from-transcript $pr"
+}
+
+# Judge a transcript produced anywhere (normally by the sibling) and act on it.
+cmd_from_transcript() {
+    local pr="${1:?PR number required}" dry=0
+    shift
+    for arg in "$@"; do
+        case "$arg" in
+            --dry-run) dry=1 ;;
+            *) die "unknown option '$arg'" ;;
+        esac
+    done
+    [[ "$pr" =~ ^[0-9]+$ ]] || die "PR number must be numeric, got '$pr'"
+    local dir out rc=0
+    dir="$(request_dir)"
+    [[ -s "$dir/pr${pr}.request" ]] || die "no request for PR #$pr — run: $0 request $pr first"
+    [[ -f "$dir/pr${pr}.transcript" ]] || die "no transcript yet at $dir/pr${pr}.transcript — the reviewer has not written its answer"
+    out="$(cat "$dir/pr${pr}.transcript")"
+    ( write_log "$pr" "$dry" "$(cat "$dir/pr${pr}.request")" "$out" "$rc" 0 "" "$(pr_base "$pr")" )
+    local log_path
+    log_path="$REPO_ROOT/docs/work/reviews/$(ls -t "$REPO_ROOT/docs/work/reviews" | grep -- "-pr${pr}.md$" | head -1)"
+    local gate_rc=0 final_status line
+    bash "$SELF_DIR/cardine-review-gate.sh" 0 "$log_path" - "$log_path" || gate_rc=$?
+    final_status="$(grep -E '^STATUS: (MERGED|REJECTED|APPROVED)' <<<"$out" | tail -1 | sed 's/^STATUS: \([A-Z]*\).*/\1/' || true)"
+    line="$(bash "$SELF_DIR/review-decision.sh" "${final_status:-none}" "$gate_rc" "$([[ "$dry" -eq 1 ]] && echo dry || true)")"
+    {
+        printf '\n## Decision (host)\n\n'
+        printf -- '- **Reviewer verdict:** %s\n' "${final_status:-none}"
+        printf -- '- **Host gate:** exit %s\n' "$gate_rc"
+        printf -- '- **Action:** %s\n' "$line"
+    } >>"$log_path"
+    say "${final_status:-STATUS: (none)}"
+    say "decision: $line"
+    # This path judges, it does not merge: the merge is a separate, visible
+    # step by someone who can see the Decision block.
+    [[ "$line" == merge\ real\ * ]] && say "next: gh pr merge $pr --squash --delete-branch"
+    [[ "$final_status" == REJECTED ]] && return 1
+    return 0
+}
+
 case "${1:-}" in
     setup) setup ;;
+    request) shift; cmd_request "$@" ;;
+    from-transcript) shift; cmd_from_transcript "$@" ;;
     ""|-h|--help|help)
-        sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+        sed -n '2,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
         exit 0
         ;;
     *) run_review "$@" ;;

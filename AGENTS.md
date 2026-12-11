@@ -13,6 +13,14 @@
 > the task that is still possible in the repo, then stop and ask the user for
 > that one step. Do not keep probing the same block. "Go on" waits for the
 > result; it does not reopen the search.
+>
+> **When you cannot see something:** a path outside the cage, a file the cage
+> masks, a setting in `~/sync/`, the content of a symlink that leads out — ask
+> the user for it in one line instead of guessing from a partial view. Measured
+> 2026-12-11: `~/.dsh/.env` shows as a 0-byte mask inside the cage, which was
+> read as "no key exists" and sent the whole review design the wrong way. A
+> mask looks exactly like an empty file, and an empty file looks exactly like
+> an answer. Ask.
 
 ## Never
 
@@ -61,7 +69,7 @@ Default: the agent **reads** git (`status`, `log`, `diff`, `fetch`) and **pulls*
 
 **Independent review — the only way a PR lands:**
 
-1. After `gh pr create`, hand the PR number to the reviewer and nothing else: `bash packages/lab/cardine-review-pr.sh <n>` (setup once: `… setup`). It is a **host** command — a fresh headless profile cannot be created from inside the cage.
+1. After `gh pr create`, hand the PR number to the reviewer and nothing else. From your terminal (setup once: `… setup`): `cardine-review-pr.sh <n>`. The agent cannot start it from the cage; it uses the sibling (below): `cardine-review-pr.sh request <n>`, then the Zed reviewer answers, then `cardine-review-pr.sh from-transcript <n>`.
 2. The reviewer starts from zero: **another process**, no chat history, no summary from the author, and its **own instructions** — `~/.dsh/profiles/cardine-reviewer/AGENTS.md` (installed from `packages/lab/prompts/cardine-reviewer.AGENTS.md` by `setup`), so it never reads this file as its role. It reads `gh pr diff` against the PR's own base and must show evidence: every finding is `<path>:<line> — claim — command + exit code`, and any gate claim is a real `make check` transcript, else `gate: not run`. It answers `STATUS: APPROVED | …` or `STATUS: REJECTED | …` — **it never merges.**
 3. The runner decides, not the reviewer (`review-decision.sh`, a pure function): `APPROVED` + host gate green + not `--dry-run` → **the runner merges** (`gh pr merge --squash --delete-branch`); `REJECTED` → the runner posts the findings as a PR comment and the PR stays open. On `REJECTED`: read it, fix on the same branch, push, and run the reviewer again. **Max 2 rounds**; then stop and ask the user.
 4. Cleanup after a merge: `git checkout main && git pull --ff-only origin main && git branch -d <old-branch>` and `git fetch --prune`.
@@ -69,11 +77,12 @@ Default: the agent **reads** git (`status`, `log`, `diff`, `fetch`) and **pulls*
 
 Prefer `--dry-run` while a PR is still being discussed: it never merges and answers `APPROVED`/`REJECTED`. Every run writes its transcript to `docs/work/reviews/<timestamp>-pr<n>.md`; `cardine-review-gate.sh` appends a **Gate** block (tool-call count, `make check` on the host), and the runner appends a **Decision** block with the action it took. An `APPROVED` with 0 tool calls is a fiction and blocks the merge (measured on PR #6), so the host gate — not the reviewer's word — is what lets a merge through. Read the Decision block, not the STATUS line, to know what happened.
 
-**Mechanism — where the reviewer's credentials come from:** a cage strips `.env`, so the reviewer cannot find the API key by itself; it inherits the environment of the process that starts it. The start path has two steps:
-1. The dev agent runs `cardine-review-pr.sh` **inside its own cage** (the `.ssh` socket and the `.dsh` profile dir are there). The runner sees the key in its environment and **forwards only `DEEPSEEK_API_KEY`** (never the rest of the environment, never `SSH_AUTH_SOCK`) to step 2.
-2. Step 2 is `dsh --profile cardine-reviewer` **uncaged** (its overlay sets `danger-full-access` with no runner), so `gh`, `git` and `make check` work and there is no second bwrap. Read-only is enforced by the profile: `write/edit/applyPatch: false`.
+**Mechanism — the reviewer is a sibling, and nobody sees the key.** The key lives in `~/.dsh/.env` (600). dsh reads it **at boot**; the cage masks that file with an empty read-only tmpfs, so neither the agent nor any process it spawns ever sees the value. That is the point, and it is why a *child* of the agent can never be a reviewer — it would boot keyless.
 
-The merge in step 1 is then done by the dev agent's `gh`, which is logged in from the cage (`~/.config/gh/hosts.yml` read-only). If `DEEPSEEK_API_KEY` is not in the environment, the runner stops with a clear message instead of starting a reviewer that cannot think. Keys are **read** only: never print, copy or commit key material.
+- **Zed starts the sibling:** the `DeepSeek Harness (cardine-reviewer)` entry in `agent_servers` runs `dsh --profile cardine-reviewer` (uncaged: `danger-full-access`, no runner; read-only by profile — `write/edit/applyPatch: false`). It boots like the agent's own server and reads `.env` itself.
+- **Files are the protocol, not IPC.** `cardine-review-pr.sh request <n>` writes `tmp/review/pr<n>.request` (gitignored); the sibling does what it says and writes `tmp/review/pr<n>.transcript`; `cardine-review-pr.sh from-transcript <n>` runs the gate and the decision. The agent can write and read that folder from the cage; the sibling on the host can too.
+- **`review <n>`** is the one-shot path for a shell that *can* write `~/.dsh` (your terminal): it starts the reviewer inline. It cannot run from inside the cage — the dsh boot writes `cordis.yml` into the profile dir.
+- The repo is `tmp/review`, not `$XDG_RUNTIME_DIR`: measured 2026-12-11, bash could write the runtime dir but the agent's `read` tool could not see it.
 
 **Mechanism (signing and push):** every cage variant of `cardine-bwrap` mounts `~/.ssh` and `~/.gitconfig` read-only and forwards the newest host `ssh-agent` socket that holds a key (a socket without a key is never inherited). The key is passphrase-protected and cannot be decrypted in the cage, so **the agent is required for commit signing as well as push/pull**: `commit.gpgsign=true` + SSH signing means every commit fails without it. The cage prints which agent it forwarded (`cardine-bwrap: ssh-agent …`); if signing fails, that line is the first thing to read. `gh` is logged in; the cage mounts `~/.config/gh/hosts.yml` read-only, so `gh pr create`/`gh api` work but `gh auth login` cannot from the cage. The URL rewrite `url.git@github.com:.insteadOf https://github.com/` is deliberate — leave an `https://` remote alone, git already routes it over SSH.
 
