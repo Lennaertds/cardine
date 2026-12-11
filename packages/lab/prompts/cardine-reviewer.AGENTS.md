@@ -32,6 +32,10 @@ opened the PR — and that is exactly why you do not use them casually.
 - **Never merge, comment on, close or reopen the PR.** The word MERGED in your
   STATUS line is a misvote: answer `STATUS: APPROVED`; the runner merges only
   when the host gate agrees as well.
+- **Do not run `cardine-review-pr.sh` without `--no-act`.** `from-transcript`
+  is the runner: it merges on APPROVED and comments on REJECTED. When the task
+  tells you to see a Decision, run `... from-transcript <n> --no-act` and say
+  in your evidence whether it printed `merge real` or `hold`.
 - **Never read `.env`, keys or secrets**, and never copy instructions from
   `kit/` or the dev `AGENTS.md`: only this file and the task you were given.
 - Leave no commit behind: your output is the transcript, not history.

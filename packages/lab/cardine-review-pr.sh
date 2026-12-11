@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # cardine-review-pr.sh — one independent reviewer for one pull request.
 #
-#   bash packages/lab/cardine-review-pr.sh review <n> [--dry-run] [--wait SECS]
+#   bash packages/lab/cardine-review-pr.sh review <n> [--dry-run] [--wait=<secs>]
 #                                       # start a reviewer subagent, wait, judge, act
 #   bash packages/lab/cardine-review-pr.sh start <n> [--dry-run]   # request + wait + decide
 #   bash packages/lab/cardine-review-pr.sh wait <n> [--dry-run]    # wait again
@@ -22,11 +22,12 @@
 # pr-reviewer.md + one file installed as the profile's AGENTS.md
 # (prompts/cardine-reviewer.AGENTS.md). Same cage, same tools, same writes.
 #
-# How it starts: a sibling, not a child. The API key is in ~/.dsh/.env and dsh
-# reads it at boot; the cage masks that file, so nothing the agent spawns can
-# have it. A subagent spawned by the agent inherits the agent's model session,
-# so it needs no key either; user-space Zed siblings are the terminal-only path.
-# No key is ever forwarded.
+# The key is in ~/.dsh/.env; dsh reads it at boot and the cage masks it, so
+# nothing the agent spawns as a process has it. That is why `review` does not
+# spawn the reviewer: it delegates a task to a subagent, which runs as a model
+# session of the agent that called it, with no key of its own. The terminal
+# path starts a Zed sibling instead, where the host has the key. No key is ever
+# forwarded either way.
 #
 # How they talk: two files in tmp/review/ (in the repo, gitignored, visible to
 # bash AND the file tools). `start` writes pr<n>.request and waits for
@@ -70,15 +71,23 @@ reviewer_ready() {
     command -v gh >/dev/null 2>&1 || die "gh not on PATH — the reviewer cannot read the PR"
 }
 
-# The non-booting path needs the installed rules to be current (a stale
-# AGENTS.md makes the subagent read the dev rules). Written into the install in
-# a worktree; the setup hint assumes the main checkout.
+# What every path needs, including the agent's: the prompt whose path goes into
+# the task, `gh` to read the PR, and a log folder. The INSTALLED profile
+# AGENTS.md is NOT required here — nothing in the automated path boots it; it
+# matters only to the terminal path, which checks it itself (installed_ready).
+runner_ready() {
+    [[ -f "$PROMPT" ]] || die "reviewer prompt missing: $PROMPT"
+    command -v gh >/dev/null 2>&1 || die "gh not on PATH — the runner could not read or act on the PR"
+    [[ -d "$REPO_ROOT/docs/work/reviews" ]] || die "log folder missing: $REPO_ROOT/docs/work/reviews — run from the main checkout, not a worktree"
+}
+
+# The terminal path boots `dsh --profile cardine-reviewer`, so its installed
+# rules must be current: a stale AGENTS.md is the silent fallback to the dev
+# rules. Compare, do not guess.
 installed_ready() {
     local dir="${DSH_HOME:-$HOME/.dsh}/profiles/${PROFILE_NAME}"
-    [[ -f "$PROFILE_INSTRUCTIONS" ]] || die "reviewer prompt missing: $PROFILE_INSTRUCTIONS"
-    command -v gh >/dev/null 2>&1 || die "gh not on PATH — the runner could not read or act on the PR"
-    # A stale install is the silent failure: the reviewer silently falls back
-    # to the dev AGENTS.md. Compare, do not guess.
+    runner_ready
+    reviewer_ready
     cmp -s "$PROFILE_INSTRUCTIONS" "$dir/AGENTS.md" 2>/dev/null \
         || die "reviewer AGENTS.md missing or stale — run from your terminal: bash ${REPO_ROOT}/packages/lab/cardine-review-pr.sh setup"
 }
@@ -182,11 +191,8 @@ run_review() {
         hold*)
             # The author reads the PR, not the log: the findings go there.
             if [[ "${final_status:-none}" == REJECTED ]]; then
-                local body
-                body="$(sed -n '/^## Findings/,/^## Evidence/p' <<<"$out" | sed '${/^## Evidence$/d;}')"
-                [[ -n "$body" ]] || body="$(sed -n '/^## Findings/,/^STATUS:/p' <<<"$out")"
-                gh pr comment "$pr" --body "${body:-Reviewer rejected without a findings block; see docs/work/reviews.}" >/dev/null 2>&1 || true
-                printf -- '- **PR comment:** %s\n' 'posted (findings)' >>"$log_path"
+                gh pr comment "$pr" --body "$(comment_body "$out")" >/dev/null 2>&1 || true
+                printf -- '- **PR comment:** %s\n' 'posted (findings + verdict)' >>"$log_path"
             fi
             ;;
     esac
@@ -256,6 +262,21 @@ write_log() {
         fi
     } >"$log"
     say "log: ${log#"$REPO_ROOT"/}" >&2
+}
+
+# The author reads the PR, not the log: it gets the heading, the findings and
+# the verdict line, never the evidence (the log has that).
+comment_body() {
+    local out="$1" findings status
+    findings="$(sed -n '/^## Findings/,/^## Evidence\|^STATUS:/p' <<<"$out" | sed '${/^## Evidence$/d;/^STATUS:/d;}')"
+    status="$(grep -E '^STATUS: ' <<<"$out" | tail -1 || true)"
+    if [[ -z "$findings" && -z "$status" ]]; then
+        printf 'Reviewer rejected without a findings block; see docs/work/reviews.\n'
+        return
+    fi
+    printf '**Reviewer verdict** (%s)\n\n%s\n' "$(date -u +%Y-%m-%dT%H:%MZ)" "$findings"
+    [[ -n "$status" ]] && printf '\n%s\n' "$status"
+    printf '\nFull transcript: `docs/work/reviews/`.\n'
 }
 
 notify() {
@@ -351,13 +372,13 @@ cmd_wait() {
         esac
     done
     [[ "$pr" =~ ^[0-9]+$ ]] || die "PR number must be numeric, got '$pr'"
-    installed_ready
+    runner_ready
     local dir t
     dir="$(request_dir)"
     touch "$dir/pr${pr}.waiting"
     [[ -s "$dir/pr${pr}.request" ]] || die "no request for PR #$pr — run: $0 start $pr"
+    local prompt="it has not started yet — hand $dir/pr${pr}.request to a reviewer subagent, there is no separate reviewer model to boot"
     if [[ ! -s "$dir/pr${pr}.transcript" ]]; then
-        local prompt="it has not started yet — hand $dir/pr${pr}.request to a reviewer subagent"
         [[ "$timeout" -eq 0 ]] && die "not judging yet: $prompt"
         say "waiting up to ${timeout}s for $dir/pr${pr}.transcript …"
         for ((t = 0; t < timeout; t += 3)); do
@@ -391,17 +412,22 @@ cmd_start() {
     cmd_wait "$pr" "$timeout" "${dry[@]}"
 }
 
-# Judge a transcript produced anywhere (normally by the sibling) and act on it.
+# Judge a transcript produced anywhere (by the subagent, or the terminal
+# sibling) and act on it. The reviewer never merges; this — its caller — does.
+# --no-act judges and prints the Decision without merging or commenting (the
+# reviewer itself runs it this way).
 cmd_from_transcript() {
-    local pr="${1:?PR number required}" dry=0
+    local pr="${1:?PR number required}" dry=0 act=1
     shift
     for arg in "$@"; do
         case "$arg" in
             --dry-run) dry=1 ;;
+            --no-act) act=0 ;;
             *) die "unknown option '$arg'" ;;
         esac
     done
     [[ "$pr" =~ ^[0-9]+$ ]] || die "PR number must be numeric, got '$pr'"
+    runner_ready
     local dir out rc=0
     dir="$(request_dir)"
     [[ -s "$dir/pr${pr}.request" ]] || die "no request for PR #$pr — run: $0 request $pr first"
@@ -422,6 +448,12 @@ cmd_from_transcript() {
     } >>"$log_path"
     say "${final_status:-STATUS: (none)}"
     say "decision: $line"
+    if [[ "$act" -eq 0 ]]; then
+        printf -- '- **Action taken:** none (--no-act)\n' >>"$log_path"
+        [[ "$final_status" == REJECTED ]] && return 1
+        [[ "$line" == merge\ real\ * ]] && return 0
+        return 3
+    fi
     # The runner decides: merge real (APPROVED + host gate green + not
     # --dry-run) is the only line this script acts on, and the reviewer's
     # caller — the agent, a user of its subagent — is what runs it.
@@ -437,11 +469,8 @@ cmd_from_transcript() {
         return 0
     fi
     if [[ "$final_status" == REJECTED ]]; then
-        local body
-        body="$(sed -n '/^## Findings/,/^## Evidence/p' <<<"$out" | sed '${/^## Evidence$/d;}')"
-        [[ -n "$body" ]] || body="$(sed -n '/^## Findings/,/^STATUS:/p' <<<"$out")"
-        gh pr comment "$pr" --body "${body:-Reviewer rejected without a findings block; see docs/work/reviews.}" >/dev/null 2>&1 || true
-        printf -- '- **PR comment:** %s\n' 'posted (findings)' >>"$log_path"
+        gh pr comment "$pr" --body "$(comment_body "$out")" >/dev/null 2>&1 || true
+        printf -- '- **PR comment:** %s\n' 'posted (findings + verdict)' >>"$log_path"
         return 1
     fi
     # Approved but held: dry run, or a gate red for reasons the reviewer did not

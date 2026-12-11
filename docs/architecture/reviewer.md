@@ -17,20 +17,23 @@
          │                 ├─ fs tools:   host process, secrets-guard
          │                 └─ ~/.dsh/.env : MASKED (0 bytes)  ← the agent never sees the key
          │
-         ├── the automated path (a normal agent call):
+         ├── the automated path (a normal agent call, no process spawned):
          │   cardine-review-pr.sh review <n>      background job: request + wait + judge + merge
-         │        └── subagent (prompts/pr-reviewer.md) → writes tmp/review/pr<n>.transcript
+         │        └── subagent(prompt: "Read tmp/review/pr<n>.request …") — a model session
+         │            of this agent, its task is the request, its answer is the transcript
          │
-         └── the terminal path (host only, no model needed to boot):
+         └── the terminal path (host only; needs a writable ~/.dsh to boot dsh):
              dsh --profile cardine-reviewer       → the reviewer (it judges)
                            ├─ shell:      cardine-bwrap      (same as the agent)
                            ├─ fs tools:   same as the agent (write/edit on)
                            └─ ~/.dsh/.env : read at boot, but ~/.dsh is ro + masked in its cage
 ```
 
-Both are **siblings**: Zed starts each one, each reads its own boot environment,
-neither can see the other's memory, and **neither ever holds the API key as a
-value it can print**. They talk through files in `tmp/review/`, nothing else.
+The terminal path is two **siblings** started by Zed: each reads its own boot
+environment and neither can see the other's memory. The automated path has no
+second process at all: the reviewer is a subagent of the agent that asks. In all
+three, **nobody ever holds the API key as a value it can print**, and they talk
+through files in `tmp/review/`, nothing else.
 
 ## The key: why it is not in the agent
 
@@ -49,6 +52,15 @@ cannot even boot dsh (`EROFS`, writing `~/.dsh/profiles/<p>/cordis.yml`).
 A **subagent** is different: it is a model session inside the running agent, not
 a process, so it needs no key. That is the automated path. A sibling started by
 Zed is the terminal path, where the host has the key.
+
+What a subagent does **not** have is its own rules. dsh starts it as this
+session's profile with a prompt; there is no installed `AGENTS.md` for it and
+nothing about the reviewer boot is automatic. Its role comes from the task it is
+handed, which is `tmp/review/pr<n>.request` — and that file is `prompts/
+pr-reviewer.md` plus the PR (the same text the terminal path gets) — and from
+the instruction to write its answer to the transcript. A subagent started
+without that file is a second author, not a reviewer; that is why the prompt is
+the file, not the chat.
 
 ## What the agent can and cannot see
 
@@ -111,12 +123,17 @@ must both see it — that is why it is not in `/run/user`.
 2. The agent delegates with `subagent(prompt: "Read tmp/review/pr<n>.request and
    do exactly what it says. Write your entire answer to
    tmp/review/pr<n>.transcript.")`. The subagent is a separate agent in its own
-   context (`prompts/pr-reviewer.md`): it reads the diff, checks evidence, and
-   writes the file. The prompt is the author's, the verdict is not.
+   context. Its input is the request file — `prompts/pr-reviewer.md` plus the
+   PR number, base and transcript path; that text is the reviewer's rulebook,
+   exactly as for the terminal path. It reads the diff, checks evidence, and
+   writes the file. The task carries no author's framing; what the subagent
+   inherits of the conversation it must not use as evidence.
 3. When the file lands, the job runs the gate and `review-decision.sh`, writes
    the **Gate** and **Decision** blocks into `docs/work/reviews/<ts>-pr<n>.md`,
    and acts: `merge real` → `gh pr merge --squash --delete-branch`; `REJECTED`
-   → the findings become a PR comment and the PR stays open. It exits 0
+   → a comment with the findings **and** the STATUS line, and the PR stays open.
+   **The reviewer never merges. Its verdict is a proposal**; the merge is the
+   caller's action (this script, run for the caller). It exits 0
    (merged), 3 (approved but held: dry run or a red gate), 1 (rejected) or 2
    (failed), which is the completion notice the agent reads.
 
