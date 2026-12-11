@@ -96,9 +96,10 @@ entirely**: the cage is gone, not wider, and the profile still *looks*
 restricted. It was live once in this repo for the reviewer, which meant a
 process an agent could start that reads `~/.dsh/.env` and every secret.
 
-It is now banned: `install-lab.sh` never writes it (wide mode is
-`workspace-write` + `CARDINE_BWRAP_WIDE=1`), and `make check` fails if it
-returns. If you are ever tempted because a command "cannot run inside the
+It is now banned: `install-lab.sh` never writes it, and `make check` fails if
+it returns. Wide mode is removed too
+([0021](../decisions/0021-the-only-profiles-are-cardine-and-cardine-reviewer.md)).
+If you are ever tempted because a command "cannot run inside the
 cage": that is a cage-surface bug to fix or report, **never** a reason to leave
 the cage.
 
@@ -131,7 +132,7 @@ is running. Full design:
 | **bundle** | a package's `cordis.patch.yml` inserted into the profile tree (e.g. `dsh-headless`) |
 | **overlay / `--patch`** | a patch file applied last; used for `models.patch.yml`, nothing else now |
 | **cage** | `packages/lab/cardine-bwrap`, a `bwrap` wrapper; the only enforced boundary |
-| **cage knob** | env for the cage: `CARDINE_BWRAP_PROFILE=cardine`, `CARDINE_BWRAP_WIDE=1`, `CARDINE_BWRAP_READONLY=1` |
+| **cage knob** | env for the cage: `CARDINE_BWRAP_PROFILE=cardine`, `CARDINE_BWRAP_READONLY=1`. `CARDINE_BWRAP_WIDE` is refused |
 | **sibling vs child** | sibling = started by Zed, has the key; child = started by you, keyless |
 | **host gate** | the runner's own `make check`, independent of what the reviewer claims |
 

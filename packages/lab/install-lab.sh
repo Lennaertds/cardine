@@ -31,19 +31,14 @@ REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 PROFILE_NAME="cardine"
 DISPLAY_NAME=""
 PROFILE_ROOT=""          # cardine only: workspaceRoot + PATH base
-# --wide: the "full" setup (ADR 0020). The profile asks (approval ask, tools on)
-# and the cage does the widening (CARDINE_BWRAP_WIDE=1: $HOME rw, secrets
-# read-only). The sandbox mode stays workspace-write on purpose: the upstream
-# mode that skips the runner is banned here, and check-sandbox.sh fails if it
-# comes back.
-WIDE_PROFILE=0
+# The profiles are cardine and cardine-reviewer (ADR 0021). --wide is refused.
 while [ $# -gt 0 ]; do
     case "$1" in
         --profile) PROFILE_NAME="${2:?--profile needs a name}"; shift 2 ;;
         --name) DISPLAY_NAME="${2:?--name needs a value}"; shift 2 ;;
-        --wide) WIDE_PROFILE=1; shift ;;
+        --wide) echo "install-lab: --wide is removed. The profiles are cardine and cardine-reviewer." >&2; exit 1 ;;
         --root) PROFILE_ROOT="${2:?--root needs a path}"; shift 2 ;;
-        *) echo "install-lab: unknown option '$1' (--profile NAME, --name LABEL, --wide, --root PATH)" >&2; exit 1 ;;
+        *) echo "install-lab: unknown option '$1' (--profile NAME, --name LABEL, --root PATH)" >&2; exit 1 ;;
     esac
 done
 case "$PROFILE_NAME" in
@@ -505,20 +500,12 @@ echo "=== DSH profile ==="
 mkdir -p "$DSH_PROFILE_DIR"
 
 # --profile cardine: one cage root at ~/Documents, workspace-write + never +
-# tools on. Never danger-full-access: the cage stays the runner, and the profile
-# mode adds the ro/rw mounts via CARDINE_BWRAP_PROFILE=cardine.
-# --wide (ADR 0020): workspace-write + ask + file tools on, and the cage is
-# opened by CARDINE_BWRAP_WIDE=1 in the DSH server env (the Zed entry below
-# sets it). NOT `danger-full-access`: that mode bypasses the runner entirely,
-# so the cage stops being a boundary. `workspace-write` keeps cardine-bwrap as
-# the runner and the wide cage defines the surface — one cage, one switch.
+# tools on. Never danger-full-access: that mode bypasses the runner. The cage
+# adds the ro/rw mounts via CARDINE_BWRAP_PROFILE=cardine.
+# A named side profile keeps the tools off. There is no wide profile.
 if [ "$CARDINE_PROFILE" = 1 ]; then
     SANDBOX_MODE="workspace-write"
     APPROVAL_POLICY="never"
-    TOOL_WRITE="true"
-elif [ "$WIDE_PROFILE" = 1 ]; then
-    SANDBOX_MODE="workspace-write"
-    APPROVAL_POLICY="ask"
     TOOL_WRITE="true"
 else
     SANDBOX_MODE="workspace-write"
@@ -563,17 +550,14 @@ cat > "${DSH_PROFILE_DIR}/cordis.patch.yml" <<PATCHEOF
     mode: ${SANDBOX_MODE}
     workspaceRoot: ${PROFILE_ROOT}
 
-# Approval. In the default profile: never, the lab choice (ADR 0017), because
-# no answerer exists there. In --wide it is ask: the cage holds the boundary, so
-# a prompt is a signal, and never would make every denial final.
+# Approval. never, the lab choice (ADR 0017), because no answerer exists there.
 # (ApprovalPolicy is exactly ask|never — dsh-user-approval; there is no "auto".)
 - id: approval
   config:
     policy: ${APPROVAL_POLICY}
 
-# The file tools. dsh-tool-fs leaves write and edit out when false. In --wide
-# the kernel (cardine-bwrap wide mode) is the write boundary, so the upstream
-# tool stops narrowing: write/edit/applyPatch on.
+# The file tools. dsh-tool-fs leaves write and edit out when false. The cardine
+# profile turns them on; cardine-bwrap is the write boundary.
 - id: tool-fs
   config:
     read: true
@@ -779,35 +763,23 @@ if (!settings.agent_servers || typeof settings.agent_servers !== "object") {
 // ("DeepSeek Harness") at its own profile, and the first project would load the
 // other one.
 const PROFILE = process.env.INSTALL_PROFILE;
-const WIDE = process.env.INSTALL_WIDE === "1";
 const CARDINE = PROFILE === "cardine";
-// The wide and cardine setups are sibling servers, not replacements: same
-// files, different env. cardine is the one default profile; a named side
-// profile gets a parenthesized server name with the profile env.
-const key = WIDE
-    ? "DeepSeek Harness (full)"
-    : CARDINE ? "DeepSeek Harness (cardine)"
+// cardine is the dev profile. cardine-reviewer is created by
+// cardine-review-pr.sh setup, not here. A named side profile gets its own
+// server name. The old "(full)" entry opened $HOME; delete it on reinstall.
+delete settings.agent_servers["DeepSeek Harness (full)"];
+const key = CARDINE
+    ? "DeepSeek Harness (cardine)"
     : "DeepSeek Harness (" + PROFILE + ")";
 const existing = settings.agent_servers[key] || {};
 const env = { ...(existing.env || {}) };
 delete env.CARDINE_WORKSPACE;
+delete env.CARDINE_BWRAP_WIDE;
 env.PATH = process.env.HOME + "/.jarvis/bin:" + process.env.HOME + "/.local/bin:/usr/bin:/bin";
 env.DSH_TELEMETRY_MODE = "OFF";
-// The two halves of wide mode, set together on purpose: the profile lifts the
-// upstream limits (sandbox.patch.yml) and this keeps the kernel boundary
-// ($HOME rw, secrets ro). One without the other is the failure check-sandbox
-// now looks for, so a reinstall can never leave a half-configured entry.
 const patches = ["--patch", process.env.HOME + "/.dsh/shared/models.patch.yml"];
-if (WIDE) {
-    patches.push("--patch", process.env.HOME + "/.dsh/shared/sandbox.patch.yml");
-    env.CARDINE_BWRAP_WIDE = "1";
-    delete env.CARDINE_BWRAP_PROFILE;
-} else {
-    delete env.CARDINE_BWRAP_WIDE;
-}
 if (CARDINE) {
     env.CARDINE_BWRAP_PROFILE = "cardine";
-    delete env.CARDINE_BWRAP_WIDE;
 }
 
 settings.agent_servers[key] = {
@@ -822,7 +794,7 @@ fs.writeFileSync(filePath, JSON.stringify(settings, null, 2) + "\n", "utf-8");
 console.log("  ✓ agent server \"" + key + "\" configured in " + filePath);
 '
 
-INSTALL_PROFILE="$PROFILE_NAME" INSTALL_WIDE="$WIDE_PROFILE" node -e "$NODE_SCRIPT" "$ZED_SETTINGS"
+INSTALL_PROFILE="$PROFILE_NAME" node -e "$NODE_SCRIPT" "$ZED_SETTINGS"
 
 ###############################################################################
 # 8. Makefile helpers - `make which-model/doctor/status/install` for the project

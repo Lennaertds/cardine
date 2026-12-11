@@ -1,6 +1,6 @@
 # 0020 — The wide profile gets a wider cage and read-open secrets
 
-- **Status:** accepted
+- **Status:** superseded by [0021](0021-the-only-profiles-are-cardine-and-cardine-reviewer.md)
 - **Date:** 2026-11-29
 - **Touches:** [0016](0016-secrets-live-outside-the-repos-and-the-filesystem-tools-are-closed.md), [0017](0017-the-agent-writes-in-the-cage-and-the-fs-write-tools-are-off.md), `packages/lab/cardine-bwrap`, `packages/lab/install-lab.sh`, `packages/lab/scripts/check-sandbox.sh`.
 

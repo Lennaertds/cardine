@@ -65,7 +65,7 @@ Omitting `--profile` installs kern, solo and logging only. Explicit `--modules` 
 - `~/.dsh/profiles` is read-only and nested, so `~/.dsh/.env` stays outside. `.env`, keys and `gh/hosts.yml` are covered with an empty read-only file. The host inode stays.
 - `.venv` and `node_modules` are not masked. pip unlinks and reopens. A mask mount would catch that write and break the tree.
 - The network namespace stays shared, so npm and pip can fetch. `~/.ssh` is read-write, `~/.gitconfig` read-only.
-- Wide mode and `--profile cardine` cannot combine ([ADR 0020](docs/decisions/0020-the-wide-profile-gets-a-wider-cage-and-read-open-secrets.md)). Wide mode opens `$HOME` and keeps secrets read-open, write-closed.
+- The profiles are `cardine` and `cardine-reviewer` ([ADR 0021](docs/decisions/0021-the-only-profiles-are-cardine-and-cardine-reviewer.md)). `CARDINE_BWRAP_WIDE` is refused.
 - If bwrap or a mount fails, the script exits non-zero. There is no fallback onto the host shell.
 
 **Gates and index.**
