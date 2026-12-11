@@ -37,10 +37,11 @@ cd "$REPO_ROOT"
 # Two sources for the tool-call count, in order:
 #   1. the JSON stream when the caller passed one (one object per line, every
 #      object carrying "type"; a grep is enough and stays dependency-free);
-#   2. otherwise the answer file: its "## Evidence" block lists one command or
-#      file read per bullet (that is the answer shape the prompt asks for), so
-#      those bullets ARE the calls — a subagent's stdout is not a dsh
-#      continuation stream, and "Tool:" lines there never existed.
+#   2. otherwise the continuation transcript dsh prints: "Tool: <name>" lines
+#      are calls, and the ellipsis-only lines ("…") are continuations, not calls.
+#   3. as a last resort, the answer file's "## Evidence" bullet count (weaker;
+#      the reviewer could list fake evidence lines. This fallback only applies
+#      to the from-transcript path where no dsh stream is saved.)
 calls_json=0
 if [[ "$events" != "-" && -r "$events" ]]; then
     calls_json="$(grep -cF '\"type\":\"tool_call\"' "$events" 2>/dev/null || true)"
@@ -48,10 +49,20 @@ fi
 if [[ "${calls_json:-0}" -gt 0 ]]; then
     tool_calls="$calls_json"
     source="json"
+elif [[ "$transcript" != "-" && -r "$transcript" ]]; then
+    tool_calls="$(grep -cE '^[[:space:]]*Tool: ' "$transcript" 2>/dev/null || true)"
+    # Tool: lines only appear in dsh continuation streams; when the transcript
+    # has none, count evidence bullets as a weaker proxy.
+    if [[ "${tool_calls:-0}" -eq 0 ]]; then
+        tool_calls="$(sed -n '/^## Evidence/,/^## /p' "$transcript" 2>/dev/null \
+            | grep -c '^[[:space:]]*[-*] ' || true)"
+        source="answer file (evidence bullets)"
+    else
+        source="transcript (Tool: lines)"
+    fi
 else
-    tool_calls="$(sed -n '/^## Evidence/,/^## /p' "$transcript" 2>/dev/null \
-        | grep -c '^[[:space:]]*[-*] ' || true)"
-    source="answer file"
+    tool_calls=0
+    source="none"
 fi
 tool_results="$(grep -cF '\"type\":\"tool_result\"' "$events" 2>/dev/null || true)"
 errors="$(grep -cF '\"type\":\"error\"' "$events" 2>/dev/null || true)"

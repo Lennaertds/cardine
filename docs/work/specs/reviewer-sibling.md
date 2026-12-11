@@ -6,15 +6,17 @@
 > the environment (cage, masks, key) → [agent-environment.md](../../architecture/agent-environment.md);
 > the rules → [AGENTS.md](../../../AGENTS.md#git).
 
-- **Status:** built, `make check` green; **the first real review has not run yet**
-- **Date:** 2026-12-11
-- **PR:** #12 (`fix/reviewer-in-the-cage`, base `main`, one commit)
+- **Status:** built, `make check` green; **the sibling path works, the subagent path is dead**
+- **Last update:** 2026-12-11
+- **PR:** #14 (`fix/reviewer-automated-path`) reviewed and rejected — the two real bugs in
+  `cardine-review-gate.sh` are now fixed; the `grep -c` finding was incorrect (all lines have
+  `|| true`).
 
 ## Goal
 
 An agent opens a PR; a **second agent that starts from zero** reviews it; if it
-approves **and** the host gate agrees, the PR merges. The user does not touch
-the terminal.
+approves **and** the host gate agrees, the PR merges. The second agent is a
+Zed sibling (`DeepSeek Harness (cardine-reviewer)`), not a subagent.
 
 Non-negotiable:
 
@@ -22,16 +24,23 @@ Non-negotiable:
 2. The reviewer runs **in the cage**, as a normal agent: same tools, same writes.
 3. The reviewer **never merges**; `review-decision.sh` decides, the caller merges.
 4. No cage escape, no host process started by the agent, no key forwarding.
+5. **Separation of duties:** the agent that writes the code may not also review.
+   The `subagent` tool is disabled at delegation depth 1, so the reviewer must
+   be an independent sibling session.
 
 ## Architecture in five lines
 
 ```
-Zed ──► dsh --profile cardine-reviewer        (the reviewer, a sibling)
+Zed ──► dsh --profile cardine                (the agent: writes code, opens PR)
+Zed ──► dsh --profile cardine-reviewer       (the reviewer: a sibling, starts from zero)
         = cardine's config + its own AGENTS.md
         = same cardine-bwrap cage, same tools, same writes
 cardine-review-pr.sh start <n>  writes tmp/review/pr<n>.request, polls for .transcript
-reviewer                       reads the request, writes the answer file
-cardine-review-pr.sh           gate (tool calls + host make check) → review-decision.sh → log
+reviewer sibling                reads the request, writes the answer file
+cardine-review-pr.sh from-transcript <n>
+    → gate (tool calls + host make check)
+    → review-decision.sh (pure function)
+    → merge or comment
 ```
 
 Everything else is in [reviewer.md](../../architecture/reviewer.md).
@@ -73,7 +82,7 @@ Deleted in #12: `prompts/pr-reviewer-profile.patch.yml` (the overlay),
 
 ## Open items, in order
 
-1. **First real run — the whole test.**
+1. **First real run — the whole test (sibling path).**
    ```
    bash packages/lab/cardine-review-pr.sh setup     # deletes the stale overlay
    pkill -f bin/dsh                                  # Zed re-reads settings
@@ -87,10 +96,23 @@ Deleted in #12: `prompts/pr-reviewer-profile.patch.yml` (the overlay),
    left the cage for exactly this reason. If it fails, fix the cage surface
    (network and the gh hosts file are mounted) — **never** leave the cage.
    Write the failure down first.
-3. **`git-sync`** (deferred): commit/branch/push decided from evidence — green
+3. **Merge the `fix/reviewer-automated-path` branch.** PR #14 was rejected for
+   two bugs in `cardine-review-gate.sh`:
+   - **Fixed now:** evidence-bullet counting replaced real `Tool:` line counting.
+     The gate now checks JSON events first, then `Tool:` lines, then evidence
+     bullets as a last resort.
+   - **Was incorrect:** the `grep -c` under `set -e` finding — all grep lines
+     already had `|| true`. The finding was wrong.
+   
+   Re-open PR #14 or create a new PR with the fixed gate.
+4. **`git-sync`** (deferred): commit/branch/push decided from evidence — green
    `make check`, one logical change, no secrets — instead of judgement.
-4. **Reviewer posting its own `REJECTED` comment**: the sibling path only
+5. **Reviewer posting its own `REJECTED` comment**: the sibling path only
    judges today; the inline `<n>` path has `gh`. Add it if the flow annoys you.
+6. **Watchdog script** (optional): a simple `inotifywait` loop on `tmp/review/`
+   that auto-runs `cardine-review-pr.sh from-transcript <n> --no-act` when a
+   `.waiting` file has a matching `.transcript`, so the human does not need to
+   do step 2. The gate and decision still run on the host.
 
 ## Do not
 

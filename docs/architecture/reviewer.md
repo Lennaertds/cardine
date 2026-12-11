@@ -17,23 +17,23 @@
          │                 ├─ fs tools:   host process, secrets-guard
          │                 └─ ~/.dsh/.env : MASKED (0 bytes)  ← the agent never sees the key
          │
-         ├── the automated path (a normal agent call, no process spawned):
-         │   cardine-review-pr.sh review <n>      background job: request + wait + judge + merge
-         │        └── subagent(prompt: "Read tmp/review/pr<n>.request …") — a model session
-         │            of this agent, its task is the request, its answer is the transcript
-         │
-         └── the terminal path (host only; needs a writable ~/.dsh to boot dsh):
-             dsh --profile cardine-reviewer       → the reviewer (it judges)
-                           ├─ shell:      cardine-bwrap      (same as the agent)
-                           ├─ fs tools:   same as the agent (write/edit on)
-                           └─ ~/.dsh/.env : read at boot, but ~/.dsh is ro + masked in its cage
+         └── Zed ────────────► dsh --profile cardine-reviewer  → the reviewer (it judges)
+                             ├─ shell:      cardine-bwrap      (same as the agent)
+                             ├─ fs tools:   same as the agent (write/edit on)
+                             └─ ~/.dsh/.env : read at boot, → its own key (different session)
 ```
 
-The terminal path is two **siblings** started by Zed: each reads its own boot
-environment and neither can see the other's memory. The automated path has no
-second process at all: the reviewer is a subagent of the agent that asks. In all
-three, **nobody ever holds the API key as a value it can print**, and they talk
-through files in `tmp/review/`, nothing else.
+The two entries are **siblings** started by Zed: each reads its own boot
+environment, each has its own API key from its own `~/.dsh/.env`, and neither
+can see the other's memory. The agent that writes code *cannot* also review —
+dsh disables the `subagent` tool at delegation depth 1 (measured 2026-12-11),
+so no subagent path exists. The only reviewer is an independent sibling session.
+They talk through files in `tmp/review/`, nothing else.
+
+**Separation of duties is platform-enforced.** If the agent could spawn a
+subagent to review its own PR, the PR author would be the reviewer — exactly
+the conflict the design avoids. The depth limit makes this impossible, which
+is safer, not an obstacle to work around.
 
 ## The key: why it is not in the agent
 
@@ -49,18 +49,15 @@ Measured 2026-12-11, after several wrong guesses (all of them mine):
 **Consequence, and it is the whole design:** anything the agent *spawns as a
 process* boots from the agent's environment, which has no key — and the cage
 cannot even boot dsh (`EROFS`, writing `~/.dsh/profiles/<p>/cordis.yml`).
-A **subagent** is different: it is a model session inside the running agent, not
-a process, so it needs no key. That is the automated path. A sibling started by
-Zed is the terminal path, where the host has the key.
+A sibling started by Zed has its own key, read from its own `~/.dsh/.env` at
+boot. That is the only path: the reviewer is a sibling, not a child or a
+subagent.
 
-What a subagent does **not** have is its own rules. dsh starts it as this
-session's profile with a prompt; there is no installed `AGENTS.md` for it and
-nothing about the reviewer boot is automatic. Its role comes from the task it is
-handed, which is `tmp/review/pr<n>.request` — and that file is `prompts/
-pr-reviewer.md` plus the PR (the same text the terminal path gets) — and from
-the instruction to write its answer to the transcript. A subagent started
-without that file is a second author, not a reviewer; that is why the prompt is
-the file, not the chat.
+A subagent path was attempted (PR #14) and measured to be blocked: dsh
+disables the `subagent` tool at delegation depth 1. This is intentional —
+separation of duties means the PR author's session cannot spawn the reviewer.
+The reviewer must start from zero in its own session. See
+[AGENTS.md](../../AGENTS.md#git) for the full flow.
 
 ## What the agent can and cannot see
 
@@ -103,8 +100,8 @@ file is deleted; `setup` removes any stale copy and prints the entry to use.
 For part of 2026-12-11 the reviewer overlay said `danger-full-access`: an
 uncaged process, startable by an agent, able to read `~/.dsh/.env` and every
 secret on the host. That mode is now **gone from this repo**: the generator
-never writes it, wide mode uses `workspace-write` + `CARDINE_BWRAP_WIDE=1`, and
-`make check` fails if it reappears. See [dsh-sandbox.md](dsh-sandbox.md).
+never writes it, there is no wide mode beside it, and `make check` fails if it
+reappears. See [dsh-sandbox.md](dsh-sandbox.md).
 
 ## How a review runs
 
@@ -112,22 +109,17 @@ No IPC and no steering: the reviewer is a pure function from files to files.
 `tmp/review/` is in the repo and gitignored because bash *and* the file tools
 must both see it — that is why it is not in `/run/user`.
 
-**The automated path — what an agent does, with no human step:**
+**The only path — sibling session, started by Zed:**
 
-1. The agent starts `cardine-review-pr.sh review <n> [--dry-run]` as a
-   **background job**. It writes `tmp/review/pr<n>.request` (the task: PR,
-   base, branch rule, the exact transcript path) and polls for the answer
-   (`--wait=<secs>`, default 900). On start the transcript is empty, and its
-   one command finds the task: *hand the request file to a reviewer subagent,
-   which writes its whole answer to the transcript*.
-2. The agent delegates with `subagent(prompt: "Read tmp/review/pr<n>.request and
-   do exactly what it says. Write your entire answer to
-   tmp/review/pr<n>.transcript.")`. The subagent is a separate agent in its own
-   context. Its input is the request file — `prompts/pr-reviewer.md` plus the
-   PR number, base and transcript path; that text is the reviewer's rulebook,
-   exactly as for the terminal path. It reads the diff, checks evidence, and
-   writes the file. The task carries no author's framing; what the subagent
-   inherits of the conversation it must not use as evidence.
+1. The agent starts `cardine-review-pr.sh start <n> [--dry-run] --wait=900` as
+   a **background job**. It writes `tmp/review/pr<n>.request` (the task: PR,
+   base, branch rule, the exact transcript path) and polls for the transcript.
+   A `.waiting` marker file signals that someone is waiting.
+2. The **human** opens `DeepSeek Harness (cardine-reviewer)` in Zed (profiled
+   installed once with `setup`). This sibling agent starts from zero — its own
+   key, its own rules (`prompts/cardine-reviewer.AGENTS.md`), its own session.
+   It reads `tmp/review/pr<n>.request` and writes its three-block verdict to
+   `tmp/review/pr<n>.transcript`.
 3. When the file lands, the job runs the gate and `review-decision.sh`, writes
    the **Gate** and **Decision** blocks into `docs/work/reviews/<ts>-pr<n>.md`,
    and acts: `merge real` → `gh pr merge --squash --delete-branch`; `REJECTED`
@@ -137,15 +129,14 @@ must both see it — that is why it is not in `/run/user`.
    (merged), 3 (approved but held: dry run or a red gate), 1 (rejected) or 2
    (failed), which is the completion notice the agent reads.
 
-**The terminal path — when no PR-thread is open or you want a second pair of
-eyes:** `cardine-review-pr.sh start <n> [--dry-run]` (request + `wait <n>`, then
-judge) in Zed's `DeepSeek Harness (cardine-reviewer)` agent, which reads the
-request file itself. `cardine-review-pr.sh <n>` boots dsh inline; that needs a
-writable `~/.dsh`, so it is for the host terminal only — the cage gets `EROFS`.
-
 A waiting job leaves an empty `tmp/review/pr<n>.waiting` next to the request, so
 anyone who finds the files knows the caller — not the reviewer — is the one that
 will judge and act.
+
+**Why no subagent path:** dsh disables the `subagent` tool at delegation depth 1
+(measured 2026-12-11). The agent that writes the PR cannot spawn a reviewer
+from inside its own session. This is not a bug — it is platform-enforced
+separation of duties. The reviewer must be an independent sibling session.
 
 ## Verdicts are proposals, never orders
 
@@ -153,8 +144,9 @@ will judge and act.
 dry-run). `merge real` only on `APPROVED` + green host `make check` + not
 dry-run. `REJECTED` keeps the PR open and its findings are posted as a comment.
 A reviewer that made **0 tool calls** blocks the merge no matter what it says —
-that is the PR #6 failure, and it is now caught automatically (tested with a
-stub transcript: `make check` green, merge still blocked).
+that is the PR #6 failure, and it is caught by the gate: JSON event stream
+(`Tool:` lines in the transcript) or `## Evidence` bullet lines are counted.
+Fewer than 3 tool calls blocks the merge regardless of the verdict.
 
 ## Deliberately later
 
@@ -162,4 +154,5 @@ stub transcript: `make check` green, merge still blocked).
 |---|---|---|
 | `git-sync` — commit/branch/push decided from evidence instead of judgement | the reviewer has not run end to end yet; one moving part at a time | after the first real review |
 | The reviewer posting its own comment on `REJECTED` from the sibling path | needs a write path the sibling does not have today; the runner has `gh` already | if the comment flow proves annoying |
+| A watchdog script that polls `tmp/review/` for new `.waiting` files and auto-starts `cardine-review-pr.sh from-transcript <n>` | the manual sibling path works first; automation is a layer on top | when you want fully automated reviews again |
 | A systemd user service that starts the reviewer without Zed | sibling-in-Zed is enough and keeps one start path | if you want it from a terminal only |
