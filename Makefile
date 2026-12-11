@@ -36,7 +36,7 @@ PORTS :=
 	    doctor which-model \
 	    bench perf-check deps-audit polyglot-check radar-check radar-reminder \
 	    digest-check digest-reminder digest-fetch digest-propose digest-week native-bindings-strict \
-	    install-lab move move-fix env-status index jarvis-check sandbox-check sandbox-secrets secrets-check \
+	    install-lab move move-fix env-status index jarvis-check sandbox-check sandbox-secrets secrets-check review-auto-check \
 	    test-kit trio next-ids mindmap bootstrap bootstrap-remove new tag-kit digest-day \
 	    digest-triage digest-promote digest-place digest-verify install-digest-timers sync-kit
 
@@ -137,7 +137,7 @@ status: ## containers, and which app ports are taken
 	done
 
 ##@ Checking
-check: lang links $(CHECK) ## language, dead links, lint, types and unit tests of every app; must be green
+check: lang links $(CHECK) review-auto-check ## language, dead links, lint, types and unit tests of every app; must be green
 	@if [ -z "$(strip $(CHECK))" ]; then \
 	  echo "make check: no apps to check (links only)"; \
 	 fi
@@ -167,6 +167,9 @@ lang: ## language guard: Dutch outside bron/ and history (ADR 0018); VERBOSE=1 f
 
 links: ## dead relative links (except the kit layers and files whose names are fixed by history)
 	@bash packages/lab/scripts/check-links.sh . $(KIT_LAYERS) packages/structure/kit --skip-target bron/pdfs
+
+review-auto-check: ## gateway rate limit, secret refusal, and auto-gate path citations
+	@bash packages/lab/scripts/check-review-auto.sh
 
 sandbox-check: ## proof matrix of the cage: route × direction (packages/lab/scripts/check-sandbox.sh)
 	@bash packages/lab/scripts/check-sandbox.sh

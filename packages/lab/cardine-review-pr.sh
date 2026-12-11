@@ -2,6 +2,7 @@
 # cardine-review-pr.sh — one independent reviewer for one pull request.
 #
 #   bash packages/lab/cardine-review-pr.sh start <n> [--dry-run]   # request + wait + decide
+#   bash packages/lab/cardine-review-pr.sh auto <n> [--dry-run]    # automated: calls LLM gateway daemon
 #   bash packages/lab/cardine-review-pr.sh wait <n> [--dry-run]    # wait again
 #   bash packages/lab/cardine-review-pr.sh <n> [--dry-run]         # run it inline
 #   bash packages/lab/cardine-review-pr.sh setup                   # install the rules once
@@ -38,6 +39,27 @@ REPO_ROOT="$(git -C "$SELF_DIR" rev-parse --show-toplevel 2>/dev/null || pwd)"
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'cardine-review-pr: %s\n' "$*" >&2; exit 2; }
+
+# A fence longer than any opening backtick run in the text, including a
+# line like ```bash. The review log quotes the task and the transcript; a
+# short fence that a line inside can close makes `make links` fail.
+md_fence() {
+    local text="$1" n=3 line ticks
+    while IFS= read -r line; do
+        if [[ "$line" =~ ^(\`+) ]]; then
+            ticks="${#BASH_REMATCH[1]}"
+            (( ticks >= n )) && n=$(( ticks + 1 ))
+        fi
+    done <<<"$text"
+    printf '%*s' "$n" '' | tr ' ' '`'
+}
+
+# Shared readiness checks for automated and sibling paths.
+runner_ready() {
+    [[ -f "$PROMPT" ]] || die "reviewer prompt missing: $PROMPT"
+    command -v gh >/dev/null 2>&1 || die "gh not on PATH — the runner could not read or act on the PR"
+    [[ -d "$REPO_ROOT/docs/work/reviews" ]] || die "log folder missing: $REPO_ROOT/docs/work/reviews — run from the main checkout, not a worktree"
+}
 
 # Two different things, do not merge them:
 #   - the REVIEWER runs inside cardine-bwrap, like the dev agent: same tools,
@@ -216,23 +238,32 @@ write_log() {
     local stamp log verdict
     stamp="$(date -u +%Y-%m-%dT%H-%M-%SZ)"
     log="$log_dir/${stamp}-pr${pr}.md"
-    verdict="$(grep -E '^STATUS: (MERGED|REJECTED|APPROVED)' <<<"$out" | tail -1 || true)"
+    verdict="$(grep -v '^[[:space:]]*$' <<<"$out" | tail -1 | sed 's/^[[:space:]]*//' || true)"
+    [[ "$verdict" =~ ^STATUS:\ (APPROVED|REJECTED|MERGED) ]] || verdict="none"
     [[ -d "$log_dir" ]] || die "log folder missing: $log_dir — a stale checkout? The folder is part of this branch; run 'git checkout' from your terminal and never from the agent"
+    local task_fence out_fence
+    task_fence="$(md_fence "$task")"
+    out_fence="$(md_fence "$out")"
     {
         printf '# Review of PR #%s\n\n' "$pr"
         printf -- '- **Run:** %s (UTC), %s\n' "$stamp" "$([[ "$dry" -eq 1 ]] && echo 'dry run — nothing merged' || echo 'real run — may merge')"
         printf -- '- **Commit:** %s\n' "$(git -C "$REPO_ROOT" rev-parse HEAD)"
         printf -- '- **Branch:** %s\n' "$(git -C "$REPO_ROOT" symbolic-ref --short HEAD 2>/dev/null || echo detached)"
         printf -- '- **Base:** %s\n' "${base:-unknown}"
-        printf -- '- **Exit code:** %s\n' "$rc"
+        if [[ "$rc" == "-" ]]; then
+            printf -- '- **Exit code:** see the Decision block\n'
+        else
+            printf -- '- **Exit code:** %s\n' "$rc"
+        fi
         printf -- '- **Duration:** %ss\n' "$secs"
         printf -- '- **Verdict:** %s\n\n' "${verdict:-none}"
-        printf '## Task handed to the reviewer\n\n```\n%s\n```\n\n' "$task"
-        printf '## Transcript\n\n```\n%s\n```\n' "$out"
+        printf '## Task handed to the reviewer\n\n%s\n%s\n%s\n\n' "$task_fence" "$task" "$task_fence"
+        printf '## Transcript\n\n%s\n%s\n%s\n' "$out_fence" "$out" "$out_fence"
         if [[ -n "$events" && -f "$events" ]]; then
             printf '\n## Event stream (--json)\n\n```jsonl\n%s\n```\n' "$(cat "$events")"
         fi
     } >"$log"
+    REVIEW_LOG="$log"
     say "log: ${log#"$REPO_ROOT"/}" >&2
 }
 
@@ -392,14 +423,205 @@ cmd_from_transcript() {
     return 0
 }
 
+# Automated reviewer via LLM gateway daemon.
+# Reads the PR diff and make check output, sends them to the gateway socket,
+# writes the response as the transcript, then gates and decides.
+cmd_auto() {
+    local pr="${1:?PR number required}"
+    shift
+    local dry=0
+    for arg in "$@"; do
+        case "$arg" in
+            --dry-run) dry=1 ;;
+            *) die "unknown option '$arg'" ;;
+        esac
+    done
+    [[ "$pr" =~ ^[0-9]+$ ]] || die "PR number must be numeric, got '$pr'"
+    runner_ready
+
+    # Check that the LLM gateway socket is available
+    # Inside the cage, $CARDINE_LLM_SOCKET is set by cardine-bwrap.
+    # On the host, default to ~/.dsh/run/llm-gateway.sock.
+    local socket="${CARDINE_LLM_SOCKET:-${HOME}/.dsh/run/llm-gateway.sock}"
+    if [[ ! -S "$socket" ]]; then
+        die "LLM gateway not available ($socket) — start the daemon, then open a new cage session if this one started first. Use 'start' for the sibling path."
+    fi
+
+    local base dir transcript prompt response json_text rc task
+    base="$(pr_base "$pr")"
+    dir="$(request_dir)"
+    transcript="$dir/pr${pr}.transcript"
+    rm -f "$transcript"
+
+    # One new prompt per run. pr-reviewer.md is for the sibling, which has a
+    # shell. Sending it here made every fresh call reject the PR for commands
+    # it cannot run. The request file is written once, after the diff is in
+    # the prompt: the gate reads that file for the diff and this run's token.
+    say "reading PR diff…"
+    task="$(auto_instructions "$pr" "$base" "$dry")"
+    prompt="$(build_auto_prompt "$pr" "$task")"
+    printf '%s\n' "$prompt" >"$dir/pr${pr}.request"
+    say "request: $dir/pr${pr}.request"
+
+    say "calling LLM gateway at ${socket}…"
+    rc=0
+    response="$(printf '%s' "$prompt" | python3 -c 'import json,sys; print(json.dumps({"prompt": sys.stdin.read()}))' | \
+        curl -s --max-time 180 --unix-socket "$socket" http://localhost/ --data-binary @- 2>/dev/null)" || rc=$?
+    if [[ "$rc" -ne 0 ]]; then
+        die "LLM gateway call failed (curl exit $rc)"
+    fi
+    [[ -n "$response" ]] || die "LLM gateway returned an empty body"
+
+    json_text="$(printf '%s' "$response" | python3 -c "
+import json,sys
+try:
+    d = json.loads(sys.stdin.read())
+    if 'error' in d:
+        print('ERROR:' + d['error'], file=sys.stderr)
+        sys.exit(1)
+    print(d.get('text', ''))
+except Exception as e:
+    print('ERROR: failed to parse response: ' + str(e), file=sys.stderr)
+    sys.exit(1)
+" 2>&1)" || die "LLM gateway returned an error: $(tail -1 <<<"$json_text" || true)"
+
+    # Write the transcript
+    printf '%s\n' "$json_text" >"$transcript"
+    say "transcript: $transcript ($(wc -c <"$transcript") bytes)"
+
+    # Run the gate with --mode auto, writing the Gate block to a proper log file
+    local gate_rc=0 log_path
+    # Log the task, not the diff. The diff stays in the request file (gitignored).
+    # write_log sets REVIEW_LOG; do not rediscover the file with ls.
+    unset CARDINE_GATE_SKIP_MAKE
+    write_log "$pr" "$dry" "$task" "$(cat "$transcript")" - 0 "" "$base"
+    log_path="$REVIEW_LOG"
+    bash "$SELF_DIR/cardine-review-gate.sh" 0 "$log_path" - "$transcript" --mode auto || gate_rc=$?
+
+    # Run the decision and act
+    local final_status line
+    # Only the last non-empty line is the verdict. The diff quotes STATUS
+    # lines inside the self-test, and a cut-off answer must not count as one.
+    local last_line
+    last_line="$(grep -v '^[[:space:]]*$' "$transcript" | tail -1 | sed 's/^[[:space:]]*//' || true)"
+    final_status=""
+    [[ "$last_line" =~ ^STATUS:\ (APPROVED|REJECTED|MERGED) ]] && final_status="${BASH_REMATCH[1]}"
+    line="$(bash "$SELF_DIR/review-decision.sh" "${final_status:-none}" "$gate_rc" "$([[ "$dry" -eq 1 ]] && echo dry || true)")"
+    {
+        printf '\n## Decision (host)\n\n'
+        printf -- '- **Reviewer verdict:** %s\n' "${final_status:-none}"
+        printf -- '- **Host gate:** exit %s\n' "$gate_rc"
+        printf -- '- **Action:** %s\n' "$line"
+    } >>"$log_path"
+
+    say "${final_status:-STATUS: (none)}"
+    say "decision: $line"
+
+    # Act on the decision.
+    # REJECTED + gate exit 0 makes review-decision.sh print
+    # "hold real reviewer rejected". That matches hold* and returns 1.
+    # A line that matches nothing returns 2, never a silent 0.
+    local merge_rc=0
+    case "$line" in
+        merge\ real\ *)
+            if [[ "$dry" -eq 0 ]]; then
+                say "merging PR #${pr}…"
+                gh pr merge "$pr" --squash --delete-branch >/dev/null 2>&1 || merge_rc=$?
+                if [[ "$merge_rc" -eq 0 ]]; then
+                    say "merged: PR #$pr (--squash --delete-branch)"
+                    return 0
+                fi
+                say "merge FAILED, exit $merge_rc"
+                return 2
+            fi
+            say "approved — dry run, not merging"
+            return 3
+            ;;
+        hold*)
+            if [[ "${final_status:-none}" == REJECTED ]]; then
+                local body
+                body="$(sed -n '/^## Findings/,/^## Evidence/p' "$transcript" | sed '${/^## Evidence$/d;}')"
+                [[ -n "$body" ]] || body="$(sed -n '/^## Findings/,/^STATUS:/p' "$transcript")"
+                if [[ "$dry" -eq 0 ]]; then
+                    gh pr comment "$pr" --body "${body:-Reviewer rejected without a findings block; see docs/work/reviews.}" >/dev/null 2>&1 || true
+                    say "PR comment posted"
+                else
+                    say "REJECTED — dry run, not commenting"
+                fi
+                return 1
+            fi
+            return 3
+            ;;
+    esac
+    say "unhandled decision: $line"
+    return 2
+}
+
+# Instructions for one automated review. A new token every call, no earlier
+# transcript, and not pr-reviewer.md. The log stores this text. The diff is
+# appended by build_auto_prompt and stays out of the log.
+auto_instructions() {
+    local pr="$1" base="$2" dry="$3"
+    local token origin text
+    token="gate-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
+    origin="$(git -C "$REPO_ROOT" remote get-url origin)"
+    # A heredoc, not a double-quoted string: a quote inside the instructions
+    # would close the string and the shell would try to run the rest.
+    text="$(cat <<EOF
+# Automated PR review
+
+This message is a new review. You have no earlier transcript, no shell, and no tools. Do not say you will go and read the PR. The diff below is the PR.
+
+The host runs make check after you answer. It merges only when you answer APPROVED and that run is green. In Evidence write: gate: not run
+That line is expected. It is not a finding and it is not a reason to reject.
+
+A finding is a defect you can quote from the diff. Name the path, what is wrong, and: read only
+If something is not a defect, leave it out. Findings is only defects. If there are none, Findings is the word none.
+Do not walk the diff line by line. Do not quote a STATUS line from the code. A quoted STATUS is not your verdict. Your verdict is the last line of your answer.
+A command you cannot run is not a defect. Do not claim a name is missing unless the diff shows the declaration and the name is absent from it. Do not call a value unused when the same diff prints it.
+
+Evidence is three lines. One line is: gate: not run
+One line is this exact token: ${token}
+One line is a path that appears in the diff, such as packages/lab/llm-gateway-daemon
+The token is in this message on purpose. Copying it binds the answer to this run. It is not a secret and not a finding.
+
+PR number: and Base branch: below are the real task fields. Write at most 8 findings. If the diff shows no defect, Findings is the word none and the last line is APPROVED.
+
+Your answer is three blocks and then stop:
+## Findings
+## Evidence
+The last line is exactly STATUS: APPROVED | ... or STATUS: REJECTED | ...
+
+PR number: ${pr}
+Repository: ${REPO_ROOT} (origin: ${origin})
+Base branch: ${base}
+EOF
+)"
+    if [[ "$dry" -eq 1 ]]; then
+        text+=$'\n\nDRY RUN: inspect only. Answer STATUS: APPROVED or STATUS: REJECTED.'
+    fi
+    printf '%s\n' "$text"
+}
+
+# The prompt is the instructions plus the diff. make check stays in the gate.
+build_auto_prompt() {
+    local pr="$1" task="$2"
+    local diff_output fence
+    diff_output="$(gh pr diff "$pr" 2>/dev/null)" || die "cannot read the diff of PR #$pr (gh pr diff)"
+    [[ "$diff_output" == *"diff --git "* ]] || die "PR #$pr diff has no files"
+    fence="$(md_fence "$diff_output")"
+    printf '%s\n\n## PR diff\n\n%s\n%s\n%s\n' "$task" "$fence" "$diff_output" "$fence"
+}
+
 case "${1:-}" in
     setup) setup ;;
     request) shift; cmd_request "$@" ;;
     wait) shift; cmd_wait "$@" ;;
     start) shift; cmd_start "$@" ;;
+    auto) shift; cmd_auto "$@" ;;
     from-transcript) shift; cmd_from_transcript "$@" ;;
     ""|-h|--help|help)
-        sed -n '2,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+        sed -n '2,27p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
         exit 0
         ;;
     *) run_review "$@" ;;

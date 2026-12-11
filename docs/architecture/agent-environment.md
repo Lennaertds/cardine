@@ -75,6 +75,7 @@ Zed starts (that is what the reviewer is).
 | `~/.config/gh/hosts.yml` | read-only → `gh` works | denied |
 | `~/.dsh/**` (profiles, shared) | read-only | denied |
 | `~/.dsh/.env` | 0-byte mask | denied |
+| `~/.dsh/run/llm-gateway.sock` | **read-only bind** (when the daemon is running) | n/a — socket |
 | `~/.secrets` | absent | denied |
 | `~/.config/zed/`, `~/sync/` | **not mounted** | visible |
 | `/tmp`, `$XDG_RUNTIME_DIR` | host-backed, shared | `/tmp` yes, `/run/user` **no** |
@@ -100,6 +101,27 @@ It is now banned: `install-lab.sh` never writes it (wide mode is
 returns. If you are ever tempted because a command "cannot run inside the
 cage": that is a cage-surface bug to fix or report, **never** a reason to leave
 the cage.
+
+## The LLM gateway: how the agent calls the model without the key
+
+The agent cannot boot dsh and cannot read `~/.dsh/.env`. But it still needs to
+call the model for automated reviews. The solution is the **LLM gateway**: a
+small daemon on the host that reads the key and exposes a Unix socket.
+
+```
+Host:  llm-gateway-daemon (reads ~/.dsh/.env)
+         │
+         └── socket (~/.dsh/run/llm-gateway.sock)
+              │  --ro-bind into the cage
+              ▼
+Cage:  curl --unix-socket → sends prompt → receives model text
+       (the key never enters the cage)
+```
+
+The socket is bound read-only into the cage, exactly like `docker.sock` or
+`ssh-agent.sock`. The agent finds it at `$CARDINE_LLM_SOCKET` when the daemon
+is running. Full design:
+[llm-gateway-daemon.md](../work/specs/llm-gateway-daemon.md).
 
 ## Vocabulary you will see
 

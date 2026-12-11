@@ -1,0 +1,14 @@
+[Unit]
+Description=Cardine LLM gateway daemon — API key holder for automated reviews
+Documentation=https://github.com/Lennaertds/cardine/blob/main/docs/work/specs/llm-gateway-daemon.md
+After=network.target
+
+[Service]
+ExecStart=%h/.local/bin/llm-gateway-daemon
+Restart=on-failure
+RestartSec=5
+Environment=DSH_HOME=%h/.dsh
+Environment=LLM_GATEWAY_MODEL=deepseek-ai/DeepSeek-V4.1-Flash-1017
+
+[Install]
+WantedBy=default.target

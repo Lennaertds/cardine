@@ -4,7 +4,9 @@
 > what was measured, what went wrong, and the exact next step.
 > **Not here:** the mechanism → [reviewer.md](../../architecture/reviewer.md);
 > the environment (cage, masks, key) → [agent-environment.md](../../architecture/agent-environment.md);
-> the rules → [AGENTS.md](../../../AGENTS.md#git).
+> the rules → [AGENTS.md](../../../AGENTS.md#git);
+> the **LLM gateway daemon** (fully automated path) →
+> [llm-gateway-daemon.md](llm-gateway-daemon.md).
 
 - **Status:** built, `make check` green; **the first real review has not run yet**
 - **Date:** 2026-12-11

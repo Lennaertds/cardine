@@ -12,20 +12,33 @@
 ## The short version
 
 ```
-        Zed ─────────────► dsh --profile cardine            → the agent (I write code)
-         │                 ├─ shell:      cardine-bwrap      (workspace rw)
-         │                 ├─ fs tools:   host process, secrets-guard
-         │                 └─ ~/.dsh/.env : MASKED (0 bytes)  ← the agent never sees the key
-         │
-         └────────────────► dsh --profile cardine-reviewer   → the reviewer (it judges)
-                           ├─ shell:      cardine-bwrap      (same as the agent)
-                           ├─ fs tools:   same as the agent (write/edit on)
-                           └─ ~/.dsh/.env : read at boot, but ~/.dsh is ro + masked in its cage
+┌────────────────────────────────────────────────────────────┐
+│  Host                                                       │
+│  ~/.dsh/.env ──► llm-gateway-daemon (systemd user service) │
+│                   │ reads key at startup, never exposes it  │
+│                   │ listens on ~/.dsh/run/llm-gateway.sock  │
+│                   └── accepts prompts, returns text          │
+│                                                            │
+│         Zed ───► dsh --profile cardine    → the agent      │
+│          │      ├─ shell: cardine-bwrap (rw workspace)      │
+│          │      ├─ fs tools: host process, secrets-guard    │
+│          │      ├─ ~/.dsh/.env: MASKED (0 bytes)           │
+│          │      └─ llm-gateway.sock: --ro-bind (capability)│
+│          │                                                  │
+│          └── Zed ─► dsh --profile cardine-reviewer → sibling│
+│                     ├─ same cage, same tools                │
+│                     └─ reads its own ~/.dsh/.env at boot    │
+└────────────────────────────────────────────────────────────┘
 ```
 
-Both are **siblings**: Zed starts each one, each reads its own boot environment,
-neither can see the other's memory, and **neither ever holds the API key as a
-value it can print**. They talk through files in `tmp/review/`, nothing else.
+The agent never sees the API key. Two paths get a review done:
+
+| Path | How the transcript is written | Key location |
+|------|------------------------------|--------------|
+| **Automated** (LLM gateway) | `cardine-review-pr.sh auto <n>` → calls `llm-gateway-daemon` via Unix socket | Host daemon, never enters cage |
+| **Manual** (sibling) | `cardine-review-pr.sh start <n>` → human opens `cardine-reviewer` in Zed | Sibling's own dsh boot |
+
+Full design: [llm-gateway-daemon.md](../work/specs/llm-gateway-daemon.md).
 
 ## The key: why it is not in the agent
 
@@ -87,24 +100,54 @@ secret on the host. That mode is now **gone from this repo**: the generator
 never writes it, wide mode uses `workspace-write` + `CARDINE_BWRAP_WIDE=1`, and
 `make check` fails if it reappears. See [dsh-sandbox.md](dsh-sandbox.md).
 
-## How a review runs (the sibling protocol)
+## How a review runs
 
 No IPC and no steering: the reviewer is a pure function from files to files.
+`tmp/review/` is in the repo because bash *and* the read tool must both see it.
 
-1. **Start and wait, one command:** `cardine-review-pr.sh start <n> [--dry-run]`
-   → writes `tmp/review/pr<n>.request` (gitignored; readable by bash *and* the
-   read tool — that is why it is in the repo and not in `/run/user`), then
-   polls for the answer (`cardine-review-pr.sh wait <n>` alone re-waits;
-   `CARDINE_REVIEW_TIMEOUT` seconds, default 900).
-2. In Zed, the `DeepSeek Harness (cardine-reviewer)` agent reads that file,
-   reviews the PR, and writes its whole answer to `tmp/review/pr<n>.transcript`.
-3. When the file appears, `start` runs the gate and writes a **Gate** and a
-   **Decision** block into `docs/work/reviews/<ts>-pr<n>.md`. It judges; it
-   does not merge. (`from-transcript <n>` is the same step on its own.)
+Two paths, same protocol: request → transcript → gate → decide → act.
 
-`cardine-review-pr.sh <n>` (no verb) is the one-shot path for a shell that can
-write `~/.dsh` (your terminal). It cannot run from the agent's cage: the dsh
-boot writes `cordis.yml` into the profile dir.
+### Path A: Automated (LLM gateway) — `cardine-review-pr.sh auto <n>`
+
+Requires the LLM gateway daemon to be running on the host. The agent calls the
+model via a Unix socket — the key stays in the daemon, never enters the cage.
+
+1. The agent runs `cardine-review-pr.sh auto <n> [--dry-run]`.
+2. The script reads the PR diff (`gh pr diff <n>`) and writes
+   `tmp/review/pr<n>.request` once. That file is the prompt. `make check` is
+   not in it.
+3. It sends the prompt to `$CARDINE_LLM_SOCKET` via `curl --unix-socket`.
+4. The daemon calls the DeepInfra API with urllib and the key, and returns the
+   model response. The key stays on the host.
+5. The script writes the response to `tmp/review/pr<n>.transcript`.
+6. The gate runs with `--mode auto` — validates transcript structure instead of
+   counting tool calls. Host `make check` still runs.
+7. `review-decision.sh` decides. On `merge real`: `gh pr merge
+   --squash --delete-branch`. On `REJECTED`: post findings as a comment.
+8. Cleanup: `git checkout main`, pull, branch -d, fetch --prune.
+
+### Path B: Manual (sibling) — `cardine-review-pr.sh start <n>`
+
+The original path, for when the daemon is not running or a human review is wanted.
+
+1. `cardine-review-pr.sh start <n> [--dry-run]` writes the request file and
+   polls for the transcript (`CARDINE_REVIEW_TIMEOUT` seconds, default 900).
+2. The human opens `DeepSeek Harness (cardine-reviewer)` in Zed. The sibling
+   reads `tmp/review/pr<n>.request` and writes its verdict to
+   `tmp/review/pr<n>.transcript`.
+3. When the file lands, `start` runs the gate (`cardine-review-gate.sh` with
+   tool-call counting) and `review-decision.sh`, writes **Gate** and **Decision**
+   blocks into `docs/work/reviews/<ts>-pr<n>.md`, and acts.
+4–8. Same gate, decision, merge, cleanup as path A.
+
+### Common to both paths
+
+- Exit codes: 0 merged, 3 approved but held (dry run or red gate), 1 rejected,
+  2 failed.
+- Verdicts are proposals, never orders — see below.
+- `cardine-review-pr.sh <n>` (no verb) is the one-shot path for a shell that can
+  write `~/.dsh` (your terminal). It cannot run from the agent's cage: the dsh
+  boot writes `cordis.yml` into the profile dir.
 
 ## Verdicts are proposals, never orders
 

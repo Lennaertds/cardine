@@ -1,0 +1,515 @@
+#!/usr/bin/env bash
+# llm-gateway-daemon — host daemon that holds the API key and exposes a
+# Unix socket for the agent to call the model without seeing the key.
+#
+#   llm-gateway-daemon                 # start (foreground)
+#   llm-gateway-daemon --stop          # stop the running daemon
+#   llm-gateway-daemon --status        # check if running
+#
+# Socket: ~/.dsh/run/llm-gateway.sock
+# Protocol: JSON {"prompt": "..."} → {"text": "..."} or {"error": "..."}
+#
+# Install as a systemd user service:
+#   cp packages/lab/llm-gateway-daemon ~/.local/bin/
+#   cp packages/lab/llm-gateway-daemon.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now llm-gateway-daemon
+set -euo pipefail
+
+SELF="$(basename "$0")"
+DSH_ENV="${DSH_HOME:-$HOME/.dsh}/.env"
+SOCKET_DIR="${LLM_GATEWAY_SOCKET_DIR:-${DSH_HOME:-$HOME/.dsh}/run}"
+SOCKET="${SOCKET_DIR}/llm-gateway.sock"
+PIDFILE="${SOCKET_DIR}/llm-gateway.pid"
+MAX_PROMPT_LENGTH="${LLM_GATEWAY_MAX_PROMPT:-200000}"
+# Hardcoded: the model the automated reviewer calls
+MODEL="${LLM_GATEWAY_MODEL:-deepseek-ai/DeepSeek-V4.1-Flash-1017}"
+API_URL="https://api.deepinfra.com/v1/openai/chat/completions"
+LOG_DIR="${HOME}/.local/share/llm-gateway"
+
+say() { printf '%s\n' "$*"; }
+die() { printf '%s: %s\n' "$SELF" "$*" >&2; exit 1; }
+log() {
+    local level="$1" msg="$2"
+    printf '[%s] %s: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$level" "$msg" >>"${LOG_DIR}/daemon.log"
+}
+
+# Cleanup runs only for the long-running daemon (see start_daemon).
+# A top-level EXIT trap also fired for --status, --test, --install and
+# --handle, and each of those deleted the live socket out from under the
+# listener. Measured 2026-12-11: the socket vanished 32s after start while
+# python was still listening on the unlinked inode.
+cleanup() {
+    local status=$?
+    trap - EXIT INT TERM
+    # Python is the foreground listener. Exit has to stop it, or `wait` in a
+    # parent (systemd, the self-test) blocks until the accept loop ends.
+    if [[ -n "${LISTENER_PID:-}" ]]; then
+        kill "$LISTENER_PID" 2>/dev/null || true
+        wait "$LISTENER_PID" 2>/dev/null || true
+    fi
+    if [[ -S "$SOCKET" ]]; then
+        rm -f "$SOCKET" 2>/dev/null || true
+        log INFO "socket removed: $SOCKET"
+    fi
+    rm -f "$PIDFILE" 2>/dev/null || true
+    exit "$status"
+}
+
+# The listener (Python, below) calls the API. There is no --handle child:
+# a second bash process would re-read the key on every request.
+
+# Start the daemon
+start_daemon() {
+    mkdir -p "$SOCKET_DIR" "$LOG_DIR"
+
+    # Remove stale socket if present
+    if [[ -S "$SOCKET" ]]; then
+        log WARN "removing stale socket at $SOCKET"
+        rm -f "$SOCKET"
+    fi
+
+    log INFO "starting on $SOCKET"
+    printf '%s\n' "$$" >"$PIDFILE"
+    trap cleanup EXIT INT TERM
+
+    # One process holds the key. It is read from the env file inside Python,
+    # not passed in argv and not left in this shell. urllib sends the header,
+    # so no curl child has it in /proc/pid/cmdline either.
+    log INFO "using Python socket server"
+    rm -f "$SOCKET"
+    # The key stays in the env file. Never copy it to /tmp: a SIGKILL would
+    # skip cleanup and leave the copy behind.
+    if [[ ! -f "$DSH_ENV" ]] || ! grep -qE '^[[:space:]]*(export[[:space:]]+)?DEEPSEEK_API_KEY=' "$DSH_ENV"; then
+        die "DEEPSEEK_API_KEY must be a line in $DSH_ENV (not only in the environment)"
+    fi
+    unset API_KEY
+    unset DEEPSEEK_API_KEY || true
+    LLM_GW_SOCK="$SOCKET" \
+    LLM_GW_ENV="$DSH_ENV" \
+    LLM_GW_MODEL="$MODEL" \
+    LLM_GW_URL="$API_URL" \
+    LLM_GW_DRY="${LLM_GATEWAY_DRY:-0}" \
+    LLM_GW_MAX="${LLM_GATEWAY_MAX_PER_HOUR:-8}" \
+    LLM_GW_MAX_PROMPT="$MAX_PROMPT_LENGTH" \
+    python3 -u - >>"${LOG_DIR}/daemon.log" 2>&1 <<'PY' &
+import json, os, re, socket, time, urllib.error, urllib.request
+
+sock_path = os.environ["LLM_GW_SOCK"]
+MODEL = os.environ["LLM_GW_MODEL"]
+API_URL = os.environ["LLM_GW_URL"]
+DRY = os.environ.get("LLM_GW_DRY", "0") == "1"
+MAX_PER_HOUR = int(os.environ.get("LLM_GW_MAX", "8"))
+MAX_PROMPT = int(os.environ.get("LLM_GW_MAX_PROMPT", "200000"))
+# reject_reason refuses a prompt over MAX_PROMPT. Reading more than that
+# only buffers bytes that will be refused.
+MAX_BODY = MAX_PROMPT + 8192
+SECRET = re.compile(
+    r"-----BEGIN [A-Z ]*PRIVATE KEY-----|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}"
+)
+
+
+def load_key(path):
+    key = ""
+    with open(path, "r", encoding="utf-8") as fh:
+        for raw in fh:
+            line = raw.strip()
+            if line.startswith("export "):
+                line = line[len("export "):]
+            if line.startswith("DEEPSEEK_API_KEY="):
+                key = line.split("=", 1)[1].strip()
+                if len(key) >= 2 and key[0] == key[-1] and key[0] in "\"'":
+                    key = key[1:-1]
+    if not key:
+        raise SystemExit("llm-gateway-daemon: DEEPSEEK_API_KEY missing in " + path)
+    return key
+
+
+API_KEY = load_key(os.environ["LLM_GW_ENV"])
+hits = []
+
+os.makedirs(os.path.dirname(sock_path), exist_ok=True)
+try:
+    os.unlink(sock_path)
+except OSError:
+    pass
+
+server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+server.bind(sock_path)
+server.listen(5)
+os.chmod(sock_path, 0o600)
+
+
+def read_body(conn):
+    """Return (body, http). http is True when the client spoke HTTP."""
+    buf = b""
+    while True:
+        chunk = conn.recv(65536)
+        if not chunk:
+            return buf, False
+        buf += chunk
+        if buf[:1] == b"{":
+            while True:
+                try:
+                    json.loads(buf.decode("utf-8"))
+                    return buf, False
+                except (json.JSONDecodeError, UnicodeDecodeError):
+                    pass
+                if len(buf) >= MAX_BODY:
+                    return buf[:MAX_BODY], False
+                more = conn.recv(65536)
+                if not more:
+                    return buf, False
+                buf += more
+        if b"\r\n\r\n" in buf or b"\n\n" in buf or len(buf) >= MAX_BODY:
+            break
+    sep = b"\r\n\r\n" if b"\r\n\r\n" in buf else b"\n\n"
+    header, _, rest = buf.partition(sep)
+    length = 0
+    for line in header.split(b"\n"):
+        if line.lower().startswith(b"content-length:"):
+            try:
+                length = int(line.split(b":", 1)[1].strip())
+            except ValueError:
+                length = 0
+    if length > MAX_BODY:
+        length = MAX_BODY
+    while len(rest) < length:
+        chunk = conn.recv(min(65536, length - len(rest)))
+        if not chunk:
+            break
+        rest += chunk
+    return rest[:length], True
+
+
+def send_response(conn, payload, http):
+    if not payload.endswith(b"\n"):
+        payload += b"\n"
+    if not http:
+        conn.sendall(payload)
+        return
+    head = (
+        b"HTTP/1.1 200 OK\r\n"
+        b"Content-Type: application/json\r\n"
+        b"Content-Length: " + str(len(payload)).encode("ascii") + b"\r\n"
+        b"Connection: close\r\n"
+        b"\r\n"
+    )
+    conn.sendall(head + payload)
+
+
+def reject_reason(prompt):
+    if not isinstance(prompt, str) or not prompt:
+        return "missing or invalid prompt field"
+    if len(prompt) > MAX_PROMPT:
+        return "prompt too long: %d chars (max %d)" % (len(prompt), MAX_PROMPT)
+    if SECRET.search(prompt):
+        return "prompt contains a secret; it was not sent to the API"
+    if "PR number:" not in prompt or "Base branch:" not in prompt or "## PR diff" not in prompt:
+        return "prompt is not a review task"
+    return None
+
+
+def over_limit():
+    now = time.time()
+    while hits and now - hits[0] > 3600:
+        hits.pop(0)
+    return len(hits) >= MAX_PER_HOUR
+
+
+def call_model(prompt):
+    if DRY:
+        return {"text": "dry-ok"}
+    payload = json.dumps({
+        "model": MODEL,
+        "messages": [{"role": "user", "content": prompt}],
+        "temperature": 0.1,
+        "max_tokens": 16384,
+    }).encode("utf-8")
+    req = urllib.request.Request(
+        API_URL,
+        data=payload,
+        headers={
+            "Authorization": "Bearer " + API_KEY,
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=180) as resp:
+            raw = resp.read()
+            code = resp.status
+    except urllib.error.HTTPError as exc:
+        if exc.code in (401, 403):
+            return {"error": "api.deepinfra.com rejected the key (HTTP %d). DEEPSEEK_API_KEY in ~/.dsh/.env is sent to DeepInfra, not to api.deepseek.com." % exc.code}
+        return {"error": "API call failed (HTTP %d)" % exc.code}
+    except urllib.error.URLError as exc:
+        return {"error": "API call failed (%s)" % exc.reason}
+    if code < 200 or code >= 300:
+        return {"error": "API call failed (HTTP %d)" % code}
+    try:
+        data = json.loads(raw.decode("utf-8"))
+        text = data["choices"][0]["message"]["content"]
+    except (KeyError, IndexError, json.JSONDecodeError, UnicodeDecodeError):
+        return {"error": "failed to parse API response"}
+    print("response: %d chars" % len(text), flush=True)
+    return {"text": text}
+
+
+while True:
+    conn, _ = server.accept()
+    try:
+        conn.settimeout(180)
+        body, http = read_body(conn)
+        if not body:
+            send_response(conn, b'{"error":"empty request"}\n', http)
+            continue
+        try:
+            req = json.loads(body.decode("utf-8"))
+            prompt = req.get("prompt", "") if isinstance(req, dict) else ""
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            send_response(conn, b'{"error":"missing or invalid prompt field"}\n', http)
+            continue
+        reason = reject_reason(prompt)
+        if reason is None and over_limit():
+            reason = "rate limit: %d reviews per hour" % MAX_PER_HOUR
+        if reason:
+            print("rejected: %s" % reason, flush=True)
+            send_response(conn, (json.dumps({"error": reason}) + "\n").encode("utf-8"), http)
+            continue
+        print("sending request (%d chars)" % len(prompt), flush=True)
+        result = call_model(prompt)
+        if "text" in result:
+            hits.append(time.time())
+        send_response(conn, (json.dumps(result) + "\n").encode("utf-8"), http)
+    except (socket.timeout, OSError) as exc:
+        print("connection error: %s" % exc, flush=True)
+    finally:
+        conn.close()
+PY
+    LISTENER_PID=$!
+    wait "$LISTENER_PID"
+}
+
+# Stop a running daemon
+stop_daemon() {
+    if [[ -f "$PIDFILE" ]]; then
+        local pid
+        pid="$(cat "$PIDFILE" 2>/dev/null || true)"
+        if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
+            log INFO "stopping daemon (pid $pid)"
+            kill "$pid" 2>/dev/null || true
+            sleep 1
+            # Only SIGKILL the daemon. A recycled pid must not be killed.
+            if [[ -r "/proc/$pid/cmdline" ]] && tr '\0' ' ' <"/proc/$pid/cmdline" | grep -q 'llm-gateway-daemon'; then
+                kill -9 "$pid" 2>/dev/null || true
+            fi
+        fi
+        rm -f "$PIDFILE"
+    fi
+    if [[ -S "$SOCKET" ]]; then
+        rm -f "$SOCKET"
+    fi
+    say "stopped"
+}
+
+# Status check
+status_daemon() {
+    if [[ -f "$PIDFILE" ]]; then
+        local pid
+        pid="$(cat "$PIDFILE" 2>/dev/null || true)"
+        if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
+            if [[ -S "$SOCKET" ]]; then
+                say "running (pid $pid, socket $SOCKET)"
+                return 0
+            fi
+            say "process $pid is up but socket $SOCKET is missing"
+            return 1
+        fi
+        say "stale pidfile (pid $pid not running)"
+        rm -f "$PIDFILE" 2>/dev/null || true
+        return 1
+    fi
+    if [[ -S "$SOCKET" ]]; then
+        say "stale socket at $SOCKET (no pidfile)"
+        return 1
+    fi
+    say "not running"
+    return 1
+}
+
+# Test the daemon with a simple prompt
+test_daemon() {
+    if ! status_daemon >/dev/null 2>&1; then
+        die "daemon is not running"
+    fi
+    local response
+    response="$(printf '%s\n' \
+        'PR number: 0' 'Base branch: main' '## PR diff' \
+        'Reply with exactly one word: hello' | python3 -c 'import json,sys; print(json.dumps({"prompt": sys.stdin.read()}))' | \
+        curl -s --unix-socket "$SOCKET" http://localhost/ --data-binary @- 2>/dev/null)" || {
+        die "failed to connect to socket"
+    }
+    say "response: $response"
+}
+
+# Install the daemon and service file
+install_daemon() {
+    local bin_dir="${HOME}/.local/bin"
+    local sysd_dir="${HOME}/.config/systemd/user"
+    local self_path
+    self_path="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/llm-gateway-daemon"
+    local service_path
+    service_path="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/llm-gateway-daemon.service"
+
+    mkdir -p "$bin_dir" "$sysd_dir"
+
+    # Copy the daemon binary. --install from the already installed path
+    # would cp a file onto itself and abort under set -e.
+    local src dest
+    dest="${bin_dir}/llm-gateway-daemon"
+    if [[ -f "$self_path" ]]; then
+        src="$self_path"
+    else
+        src="$0"
+    fi
+    if [[ "$(readlink -f "$src")" == "$(readlink -f "$dest")" ]]; then
+        say "already installed: $dest"
+    else
+        cp "$src" "$dest"
+        chmod +x "$dest"
+        say "installed: $dest"
+    fi
+
+    # Copy the service file
+    if [[ -f "$service_path" ]]; then
+        cp "$service_path" "${sysd_dir}/llm-gateway-daemon.service"
+    else
+        # Generate the service file
+        cat >"${sysd_dir}/llm-gateway-daemon.service" <<SERVICEEOF
+[Unit]
+Description=Cardine LLM gateway daemon — API key holder for automated reviews
+After=network.target
+
+[Service]
+ExecStart=${bin_dir}/llm-gateway-daemon
+Restart=on-failure
+RestartSec=5
+Environment=DSH_HOME=%h/.dsh
+
+[Install]
+WantedBy=default.target
+SERVICEEOF
+    fi
+
+    systemctl --user daemon-reload 2>/dev/null || true
+    say "service: ${sysd_dir}/llm-gateway-daemon.service"
+    say ""
+    say "start: systemctl --user enable --now llm-gateway-daemon"
+    say "logs: journalctl --user -u llm-gateway-daemon -f"
+    say "The cage binds the socket when the session starts. Open a new dsh or Zed session after the daemon is up."
+}
+
+# Offline checks: review-shaped prompts, secret refusal, rate limit, no key in environ.
+self_test() {
+    local tmp sock pid py logf
+    tmp="$(mktemp -d "${TMPDIR:-/tmp}/cardine-gw.XXXXXX")"
+    pid=""
+    # EXIT runs when this process ends. It does not run when call returns.
+    trap '[[ -n "${pid:-}" ]] && kill "$pid" 2>/dev/null || true; rm -rf "$tmp"' EXIT
+    mkdir -p "$tmp/dsh"
+    printf 'DEEPSEEK_API_KEY=%s\n' 'self-test-key-not-a-secret' >"$tmp/dsh/.env"
+    chmod 600 "$tmp/dsh/.env"
+    sock="$tmp/llm-gateway.sock"
+    logf="$tmp/daemon.log"
+    DSH_HOME="$tmp/dsh" \
+        LLM_GATEWAY_SOCKET_DIR="$tmp" \
+        LLM_GATEWAY_DRY=1 \
+        LLM_GATEWAY_MAX_PER_HOUR=2 \
+        "$0" >"$logf" 2>&1 &
+    pid=$!
+    local i
+    for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+        [[ -S "$sock" ]] && break
+        sleep 0.1
+    done
+    if [[ ! -S "$sock" ]]; then
+        echo "self-test: socket missing" >&2
+        cat "$logf" >&2 || true
+        kill "$pid" 2>/dev/null || true
+        exit 1
+    fi
+    py="$(pgrep -P "$pid" python3 || true)"
+    [[ -n "$py" ]] || { echo "self-test: python listener missing" >&2; kill "$pid"; exit 1; }
+    if tr '\0' '\n' <"/proc/$pid/environ" | grep -q 'self-test-key-not-a-secret'; then
+        echo "self-test: key is in the daemon environ" >&2
+        kill "$pid"
+        exit 1
+    fi
+    if tr '\0' '\n' <"/proc/$py/environ" | grep -q 'self-test-key-not-a-secret'; then
+        echo "self-test: key is in the listener environ" >&2
+        kill "$pid"
+        exit 1
+    fi
+    if tr '\0' '\n' <"/proc/$py/cmdline" | grep -q 'self-test-key-not-a-secret'; then
+        echo "self-test: key is in the listener argv" >&2
+        kill "$pid"
+        exit 1
+    fi
+    call() {
+        python3 -c 'import json,sys; print(json.dumps({"prompt": sys.stdin.read()}))' <<<"$1" | \
+            curl -s --unix-socket "$sock" http://localhost/ --data-binary @-
+    }
+    local out
+    out="$(call 'hello')"
+    grep -q 'not a review task' <<<"$out" || { echo "self-test: plain prompt was accepted: $out" >&2; kill "$pid"; exit 1; }
+    # Built in pieces so this source file does not contain a real key header.
+    # The review prompt includes the diff, and the daemon refuses that header.
+    local marker
+    marker="$(printf '%s%s%s' '-----BEGIN ' 'PRIVATE ' 'KEY-----')"
+    out="$(call "$(printf 'PR number: 0\nBase branch: main\n## PR diff\n%s\n' "$marker")")"
+    grep -q 'secret' <<<"$out" || { echo "self-test: secret was accepted: $out" >&2; kill "$pid"; exit 1; }
+    local good=$'PR number: 0\nBase branch: main\n## PR diff\nfiles'
+    out="$(call "$good")"
+    grep -q 'dry-ok' <<<"$out" || { echo "self-test: review prompt failed: $out" >&2; kill "$pid"; exit 1; }
+    out="$(call "$good")"
+    grep -q 'dry-ok' <<<"$out" || { echo "self-test: second review failed: $out" >&2; kill "$pid"; exit 1; }
+    out="$(call "$good")"
+    grep -q 'rate limit' <<<"$out" || { echo "self-test: rate limit did not trip: $out" >&2; kill "$pid"; exit 1; }
+    kill "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+    rm -rf "$tmp"
+    trap - EXIT
+    echo "llm-gateway-daemon: self-test green"
+}
+
+case "${1:-}" in
+    --self-test)
+        self_test
+        ;;
+    --stop)
+        stop_daemon
+        ;;
+    --status)
+        status_daemon
+        ;;
+    --test)
+        test_daemon
+        ;;
+    --install)
+        install_daemon
+        ;;
+    start|--start|"")
+        # Check if already running
+        if status_daemon >/dev/null 2>&1; then
+            say "already running (pid $(cat "$PIDFILE" 2>/dev/null || true))"
+            exit 0
+        fi
+        start_daemon
+        ;;
+    *)
+        printf '%s: unknown option -- %s\n' "$SELF" "$1" >&2
+        printf 'usage: %s [start|--stop|--status|--test|--install]\n' "$SELF" >&2
+        exit 1
+        ;;
+esac
