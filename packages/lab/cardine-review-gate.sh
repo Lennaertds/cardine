@@ -31,6 +31,7 @@ if [[ "${1:-}" == "--self-test" ]]; then
 ## PR diff
 diff --git a/packages/lab/llm-gateway-daemon b/packages/lab/llm-gateway-daemon
 diff --git a/packages/lab/cardine-review-gate.sh b/packages/lab/cardine-review-gate.sh
+gate-0123456789abcdef
 EOF
     cat >"$dir/pr.transcript" <<'EOF'
 ## Findings
@@ -50,7 +51,7 @@ EOF
 1. packages/lab/llm-gateway-daemon:1 — ok
 ## Evidence
 - packages/lab/llm-gateway-daemon — read
-- packages/lab/cardine-review-gate.sh — read
+- gate-0123456789abcdef
 STATUS: APPROVED | ok
 EOF
     : >"$dir/log.md"
@@ -181,6 +182,12 @@ if [[ "$mode" == "auto" ]]; then
             # still has to show it looked at the diff; it does not have to
             # name every file.
             [[ "$cited" -ge 1 ]] || reasons+=("evidence cites no path from the diff")
+            token="$(grep -oE 'gate-[0-9a-f]{16}' "$request" | head -1 || true)"
+            if [[ -z "$token" ]]; then
+                reasons+=("request has no gate token — the prompt was not built by auto")
+            elif ! grep -qF -- "$token" <<<"$evidence"; then
+                reasons+=("evidence does not contain this run's gate token")
+            fi
         fi
     fi
 elif [[ "${tool_calls:-0}" -lt 3 ]]; then

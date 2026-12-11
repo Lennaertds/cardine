@@ -293,7 +293,7 @@ No changes. The pure function already handles all verdicts and gate exits.
 | Socket hijacking | The socket lives at `~/.dsh/run/llm-gateway.sock`. The cage mounts it read-only. A process outside the cage could connect, but that process is on the host and could read `~/.dsh/.env` anyway. |
 | Agent sends huge prompts | The daemon rejects prompts longer than `MAX_PROMPT_LENGTH` (200k chars, default). |
 | Daemon logs the key | The daemon logs nothing containing `Authorization`, `Bearer`, or the value of the key. Only `connection from <pid>`, `response: <N> bytes`. |
-| Agent uses the gateway for non-review purposes | A prompt must contain `PR number:`, `Base branch:` and `## PR diff`. Anything else is refused. At most 8 accepted reviews per hour (`LLM_GATEWAY_MAX_PER_HOUR`). Prompts that contain a private key, an `AKIA` key or a `ghp_` token are refused and not sent. |
+| Agent uses the gateway for non-review purposes | A prompt must contain `PR number:`, `Base branch:` and `## PR diff`, and the evidence must repeat a one-run token that `auto` puts in that prompt. At most 8 successful reviews per hour. This is a shape check plus the host `make check`. It does not prove the model inspected every line. |
 
 ## No-changes
 

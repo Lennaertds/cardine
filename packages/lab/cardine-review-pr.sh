@@ -564,9 +564,14 @@ build_auto_prompt() {
 
     request_text="$(cat "$dir/pr${pr}.request" 2>/dev/null || echo "PR #${pr} (request file not found)")"
     diff_output="$(gh pr diff "$pr" 2>/dev/null || echo "failed to get diff")"
+    # A token from this run. The gate requires it in Evidence, so a review
+    # written without this prompt cannot pass. make check itself stays in the
+    # gate, not in this prompt.
+    local token
+    token="gate-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
 
     printf '%s\n\n' "$request_text"
-    printf '%s\n\n' "You are the automated reviewer. You have no shell and no tools. The diff below is the PR; do not announce that you will go and read it. Write at most 8 findings, then Evidence, then the STATUS line. Stop there. Evidence names at least one path that appears in the diff. A review with no findings still names one path it read. The last line is exactly \`STATUS: APPROVED | …\` or \`STATUS: REJECTED | …\`."
+    printf '%s\n\n' "You are the automated reviewer. You have no shell and no tools. The diff below is the PR; do not announce that you will go and read it. Write at most 8 findings, then Evidence, then the STATUS line. Stop there. Evidence must contain this exact token: ${token}. Evidence also names at least one path that appears in the diff. The last line is exactly \`STATUS: APPROVED | …\` or \`STATUS: REJECTED | …\`."
     local fence
     fence="$(md_fence "$diff_output")"
     printf '## PR diff\n\n%s\n%s\n%s\n' "$fence" "$diff_output" "$fence"

@@ -111,13 +111,10 @@ start_daemon() {
     # so no curl child has it in /proc/pid/cmdline either.
     log INFO "using Python socket server"
     rm -f "$SOCKET"
-    # Python reads the key from a file. If this process only had it in the
-    # environment, copy it to a 0600 file and drop the variable first.
+    # The key stays in the env file. Never copy it to /tmp: a SIGKILL would
+    # skip cleanup and leave the copy behind.
     if [[ ! -f "$DSH_ENV" ]] || ! grep -qE '^[[:space:]]*(export[[:space:]]+)?DEEPSEEK_API_KEY=' "$DSH_ENV"; then
-        KEY_FILE="$(mktemp "${TMPDIR:-/tmp}/llm-gw-key.XXXXXX")"
-        chmod 600 "$KEY_FILE"
-        printf 'DEEPSEEK_API_KEY=%s\n' "$API_KEY" >"$KEY_FILE"
-        DSH_ENV="$KEY_FILE"
+        die "DEEPSEEK_API_KEY must be a line in $DSH_ENV (not only in the environment)"
     fi
     unset API_KEY
     unset DEEPSEEK_API_KEY || true
