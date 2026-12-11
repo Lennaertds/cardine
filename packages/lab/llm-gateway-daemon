@@ -44,21 +44,32 @@ load_key() {
     if [[ ! -f "$DSH_ENV" ]]; then
         die "no key file at $DSH_ENV and DEEPSEEK_API_KEY not in environment"
     fi
-    # Source the env file to get DEEPSEEK_API_KEY (it's the only var we need)
-    set +o allexport
-    # shellcheck source=/dev/null
-    source "$DSH_ENV"
-    set -o allexport
-    if [[ -z "${DEEPSEEK_API_KEY:-}" ]]; then
+    # Read one assignment. Do not source the file: a source runs it as shell
+    # and leaves every variable in this process for curl and python to inherit.
+    local line
+    line="$(grep -E '^[[:space:]]*(export[[:space:]]+)?DEEPSEEK_API_KEY=' "$DSH_ENV" | tail -1 || true)"
+    line="${line#export }"
+    line="${line#"${line%%[![:space:]]*}"}"
+    line="${line#DEEPSEEK_API_KEY=}"
+    line="${line%$'\r'}"
+    if [[ "$line" == \"*\" || "$line" == \'*\' ]]; then
+        line="${line:1:$((${#line} - 2))}"
+    fi
+    if [[ -z "$line" ]]; then
         die "DEEPSEEK_API_KEY is empty in $DSH_ENV"
     fi
-    API_KEY="$DEEPSEEK_API_KEY"
+    API_KEY="$line"
     log INFO "key loaded from $DSH_ENV"
 }
 
-# Cleanup: remove socket and pidfile
+# Cleanup runs only for the long-running daemon (see start_daemon).
+# A top-level EXIT trap also fired for --status, --test, --install and
+# --handle, and each of those deleted the live socket out from under the
+# listener. Measured 2026-12-11: the socket vanished 32s after start while
+# python was still listening on the unlinked inode.
 cleanup() {
     local status=$?
+    trap - EXIT INT TERM
     if [[ -S "$SOCKET" ]]; then
         rm -f "$SOCKET" 2>/dev/null || true
         log INFO "socket removed: $SOCKET"
@@ -66,7 +77,6 @@ cleanup() {
     rm -f "$PIDFILE" 2>/dev/null || true
     exit "$status"
 }
-trap cleanup EXIT INT TERM
 
 # Handle one connection: read JSON from stdin, call API, write response to stdout
 handle_request() {
@@ -97,26 +107,32 @@ except Exception:
     # Write the JSON payload via a heredoc to Python to avoid shell quoting issues
     local response rc=0 payload_file
     payload_file="$(mktemp "${TMPDIR:-/tmp}/llm-gw-payload.XXXXXX")"
-    python3 >"$payload_file" -c "
-import json, sys
+    LLM_GW_MODEL="$MODEL" python3 >"$payload_file" -c '
+import json, os, sys
 payload = {
-    'model': '$MODEL',
-    'messages': [{'role': 'user', 'content': sys.stdin.read()}],
-    'temperature': 0.1,
-    'max_tokens': 8192
+    "model": os.environ["LLM_GW_MODEL"],
+    "messages": [{"role": "user", "content": sys.stdin.read()}],
+    "temperature": 0.1,
+    "max_tokens": 8192,
 }
 print(json.dumps(payload))
-" <<<"$prompt" 2>/dev/null || {
+' <<<"$prompt" 2>/dev/null || {
         rm -f "$payload_file"
         log ERROR "failed to build JSON payload"
         printf '{"error":"failed to build JSON payload"}\n'
         return
     }
-    response="$(curl -s -w '\n%{http_code}' --max-time 180 \
-        -H "Authorization: Bearer ${API_KEY}" \
-        -H "Content-Type: application/json" \
-        -d "@${payload_file}" \
-        "$API_URL" 2>/dev/null)" || rc=$?
+    # The key is not an argv element. curl reads the header from a config
+    # fd, so /proc/<pid>/cmdline of that curl has no Authorization value.
+    # The cage has its own pid namespace; this keeps the key off `ps` too.
+    response="$(
+        exec 3<<<"header = \"Authorization: Bearer ${API_KEY}\""
+        curl -s -w '\n%{http_code}' --max-time 180 \
+            --config /dev/fd/3 \
+            -H "Content-Type: application/json" \
+            -d "@${payload_file}" \
+            "$API_URL" 2>/dev/null
+    )" || rc=$?
     rm -f "$payload_file"
 
     local http_code
@@ -164,37 +180,22 @@ start_daemon() {
 
     log INFO "starting on $SOCKET"
     printf '%s\n' "$$" >"$PIDFILE"
+    trap cleanup EXIT INT TERM
 
-    # Listen on the socket. Prefer nc -e (OpenBSD netcat with execute flag),
-    # then socat, then Python.
-    # Note: Debian/Ubuntu's OpenBSD netcat has -U but no -e (disabled for
-    # security). A silent fallback to Python handles both cases.
-    # Test nc -e at runtime: some distros (Debian) list -e in help but reject it.
-    nc_has_e=0
-    if command -v nc &>/dev/null; then
-        # Try a quick listen on /dev/null to check if -e is accepted
-        timeout 1 nc -U -l -e /bin/true "$(mktemp -u)" 2>/dev/null </dev/null && nc_has_e=1 || true
-    fi
-    if [[ "$nc_has_e" -eq 1 ]]; then
-        log INFO "using nc -e (OpenBSD netcat)"
-        rm -f "$SOCKET"
-        while true; do
-            nc -U -l -k "$SOCKET" -e "$0 --handle" 2>>"${LOG_DIR}/daemon.log" || sleep 1
-        done
-    elif command -v socat &>/dev/null; then
-        log INFO "using socat"
-        socat UNIX-LISTEN:"$SOCKET,fork,unlink-early" \
-            EXEC:"$0 --handle",pty,stderr 2>>"${LOG_DIR}/daemon.log"
-    elif command -v ncat &>/dev/null; then
-        log INFO "using ncat"
-        ncat --listen --unixsock "$SOCKET" --keep-open --sh-exec "$0 --handle" 2>>"${LOG_DIR}/daemon.log"
-    else
-        log INFO "using Python socket server"
-        rm -f "$SOCKET"
-        python3 -c "
-import json, os, socket, subprocess, sys
+    # Python is the listener: Debian's nc lists -e and then rejects it, and
+    # curl --unix-socket speaks HTTP, which nc/socat would hand to --handle
+    # as raw bytes. This process accepts one HTTP request (or one raw JSON
+    # blob), passes only the body to --handle, and writes an HTTP response
+    # when the client sent HTTP.
+    log INFO "using Python socket server"
+    rm -f "$SOCKET"
+    LLM_GW_SOCK="$SOCKET" LLM_GW_BIN="$0" python3 -u - >>"${LOG_DIR}/daemon.log" 2>&1 <<'PY'
+import json, os, socket, subprocess
 
-sock_path = '${SOCKET}'
+sock_path = os.environ["LLM_GW_SOCK"]
+handle = os.environ["LLM_GW_BIN"]
+MAX_BODY = 2_000_000
+
 os.makedirs(os.path.dirname(sock_path), exist_ok=True)
 try:
     os.unlink(sock_path)
@@ -206,30 +207,102 @@ server.bind(sock_path)
 server.listen(5)
 os.chmod(sock_path, 0o600)
 
+
+def read_body(conn):
+    """Return (body, http). http is True when the client spoke HTTP."""
+    buf = b""
+    while True:
+        chunk = conn.recv(65536)
+        if not chunk:
+            return buf, False
+        buf += chunk
+        if buf[:1] == b"{":
+            while True:
+                try:
+                    json.loads(buf.decode("utf-8"))
+                    return buf, False
+                except (json.JSONDecodeError, UnicodeDecodeError):
+                    pass
+                if len(buf) >= MAX_BODY:
+                    return buf[:MAX_BODY], False
+                more = conn.recv(65536)
+                if not more:
+                    return buf, False
+                buf += more
+        if b"\r\n\r\n" in buf or b"\n\n" in buf or len(buf) >= MAX_BODY:
+            break
+    sep = b"\r\n\r\n" if b"\r\n\r\n" in buf else b"\n\n"
+    header, _, rest = buf.partition(sep)
+    length = 0
+    for line in header.split(b"\n"):
+        if line.lower().startswith(b"content-length:"):
+            try:
+                length = int(line.split(b":", 1)[1].strip())
+            except ValueError:
+                length = 0
+    if length > MAX_BODY:
+        length = MAX_BODY
+    while len(rest) < length:
+        chunk = conn.recv(min(65536, length - len(rest)))
+        if not chunk:
+            break
+        rest += chunk
+    return rest[:length], True
+
+
+def send_response(conn, payload, http):
+    if not payload.endswith(b"\n"):
+        payload += b"\n"
+    if not http:
+        conn.sendall(payload)
+        return
+    head = (
+        b"HTTP/1.1 200 OK\r\n"
+        b"Content-Type: application/json\r\n"
+        b"Content-Length: " + str(len(payload)).encode("ascii") + b"\r\n"
+        b"Connection: close\r\n"
+        b"\r\n"
+    )
+    conn.sendall(head + payload)
+
+
 while True:
     conn, _ = server.accept()
-    data = conn.recv(1048576)  # 1 MB max
-    if data:
-        proc = subprocess.run(
-            ['${0}', '--handle'],
-            input=data,
-            capture_output=True,
-            timeout=180
-        )
-        conn.sendall(proc.stdout)
-    conn.close()
-" 2>>"${LOG_DIR}/daemon.log"
-    fi
+    try:
+        conn.settimeout(180)
+        body, http = read_body(conn)
+        if not body:
+            send_response(conn, b'{"error":"empty request"}\n', http)
+            continue
+        try:
+            proc = subprocess.run(
+                [handle, "--handle"],
+                input=body,
+                capture_output=True,
+                timeout=180,
+            )
+        except subprocess.TimeoutExpired:
+            send_response(conn, b'{"error":"handler timed out"}\n', http)
+            continue
+        out = proc.stdout
+        if proc.returncode != 0 and not out.strip():
+            err = proc.stderr.decode("utf-8", "replace").strip().splitlines()
+            msg = err[-1] if err else "handler exit %d" % proc.returncode
+            out = json.dumps({"error": msg}).encode("utf-8")
+        send_response(conn, out or b'{"error":"empty handler response"}\n', http)
+    except (socket.timeout, OSError) as exc:
+        print("connection error: %s" % exc, flush=True)
+    finally:
+        conn.close()
+PY
 }
 
 # Handle one request (called by socat/nc for each connection)
 handle_connection() {
-    # Read until EOF (the socket sends one JSON blob)
-    local input=""
-    local line
-    while IFS= read -r line; do
-        input+="$line"$'\n'
-    done
+    # cat, not `read`: a JSON body with no trailing newline makes read return
+    # 1 before the loop body runs, so the handler exited 0 with empty stdout.
+    local input
+    input="$(cat)"
     if [[ -n "$input" ]]; then
         # shellcheck disable=SC2119
         handle_request <<<"$input"
@@ -262,8 +335,12 @@ status_daemon() {
         local pid
         pid="$(cat "$PIDFILE" 2>/dev/null || true)"
         if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
-            say "running (pid $pid, socket $SOCKET)"
-            return 0
+            if [[ -S "$SOCKET" ]]; then
+                say "running (pid $pid, socket $SOCKET)"
+                return 0
+            fi
+            say "process $pid is up but socket $SOCKET is missing"
+            return 1
         fi
         say "stale pidfile (pid $pid not running)"
         rm -f "$PIDFILE" 2>/dev/null || true
@@ -284,7 +361,7 @@ test_daemon() {
     fi
     local response
     response="$(printf '{"prompt":"Reply with exactly one word: hello"}' | \
-        curl -s --unix-socket "$SOCKET" http://localhost/ -d @- 2>/dev/null)" || {
+        curl -s --unix-socket "$SOCKET" http://localhost/ --data-binary @- 2>/dev/null)" || {
         die "failed to connect to socket"
     }
     say "response: $response"
@@ -343,6 +420,8 @@ SERVICEEOF
 
 case "${1:-}" in
     --handle)
+        # A fresh process: the listener's shell has the key, this one does not.
+        load_key
         handle_connection
         ;;
     --stop)

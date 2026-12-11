@@ -11,8 +11,9 @@
 
 ## Status
 
-- **Branch:** not yet started (design phase)
-- **State:** design document
+- **Branch:** `feat/llm-gateway-daemon` (PR #15)
+- **State:** implemented. The daemon runs as a systemd user service. A dry-run
+  review is the remaining proof.
 - **What this replaces:** the manual Zed-sibling reviewer path for automated
   reviews. The sibling path stays as a fallback for humans.
 
@@ -35,7 +36,7 @@ socket to a daemon that holds the key and does only one thing.
 │                                                      │
 │  ~/.dsh/.env ──► llm-gateway.service (systemd user)  │
 │                   reads ~/.dsh/.env at startup        │
-│                   listens on ~/.dsh/run/llm.sock      │
+│                   listens on ~/.dsh/run/llm-gateway.sock │
 │                   accepts JSON request, returns JSON   │
 │                   never exposes the key over the socke │
 │                   dies on SIGHUP/SIGTERM              │
@@ -80,11 +81,14 @@ A bash script that:
 2. Opens a Unix socket at `~/.dsh/run/llm-gateway.sock` (configurable via
    `$LLM_GATEWAY_SOCKET_DIR`).
 3. Accepts one JSON request per connection: `{"prompt": "..."}`.
-4. Uses **Python** as the socket listener (handles concurrent connections,
-   always available). Tests for `nc -e` at runtime (some distros list `-e` in
-   help but reject it at runtime); falls back to socat if installed.
-5. Calls the DeepSeek API via `curl`, with the key as `Authorization: Bearer`.
-   The JSON payload is built by Python to avoid shell quoting issues.
+4. Uses **Python** as the socket listener (always available). It accepts one
+   HTTP request from `curl --unix-socket` (or one raw JSON blob) and passes
+   only the body to `--handle`. Debian's `nc -e` is not used: the help text
+   lists `-e` and the binary rejects it.
+5. Calls the DeepInfra OpenAI-compatible API via `curl` (`API_URL` is
+   `api.deepinfra.com`). The variable is still `DEEPSEEK_API_KEY` because that
+   is the name already stored in `~/.dsh/.env`. The header is not a `curl`
+   argument. The JSON payload is built by Python.
 6. Returns the model's response as JSON: `{"text": "..."}` or `{"error": "..."}`.
 7. Rejects any request where `prompt` exceeds `MAX_PROMPT_LENGTH` (200k chars).
 8. Logs to `~/.local/share/llm-gateway/daemon.log` — only timestamps and
@@ -133,9 +137,11 @@ Installed with: `systemctl --user enable --now llm-gateway-daemon`
 
 ### What the daemon does NOT do
 
-- **Does not expose the key.** No endpoint returns it. The key exists only in
-  the daemon's memory and the `curl` command it constructs (bash expands it
-  inline; the key is an argument to `curl`, not written to disk).
+- **Does not expose the key.** No endpoint returns it. The daemon reads one
+  `DEEPSEEK_API_KEY=` line (it does not `source` the file). `curl` gets the
+  header from a config file descriptor, so the key is not in `curl`'s argv.
+  The cage has its own pid namespace (`--unshare-pid`), so it cannot read the
+  host daemon's `/proc`.
 - **Does not write files.** The agent writes its own request and transcript
   files — the daemon only returns text over the socket.
 - **Does not start dsh, bwrap, or any subprocess beyond `curl`.**
@@ -267,7 +273,7 @@ No changes. The pure function already handles all verdicts and gate exits.
 
 | File | Role | Status |
 |------|------|--------|
-| `packages/lab/llm-gateway-daemon` | The host daemon — reads key, listens on socket, calls API. Supports `--install`, `--status`, `--stop`, `--test`. Uses Python as the primary listener (always available), tests `nc -e` at runtime, falls back to socat. | New |
+| `packages/lab/llm-gateway-daemon` | The host daemon — reads key, listens on socket, calls API. Supports `--install`, `--status`, `--stop`, `--test`. Python is the listener and speaks HTTP for `curl --unix-socket`. | New |
 | `packages/lab/llm-gateway-daemon.service` | systemd user service template | New |
 | `packages/lab/cardine-review-pr.sh` | New verb `auto`, prompt builder `build_auto_prompt` | Modified |
 | `packages/lab/cardine-review-gate.sh` | New `--mode auto` flag, validates transcript structure instead of tool calls | Modified |
@@ -284,7 +290,7 @@ No changes. The pure function already handles all verdicts and gate exits.
 |--------|-----------|
 | Agent reads the API key | The key is in `~/.dsh/.env` which is masked to empty in the cage. The daemon reads it on the host; the agent only sees the socket. |
 | Agent calls arbitrary API endpoints | The socket accepts only `{"prompt": "..."}`. The daemon constructs the API call itself. No endpoint, model, or parameter is configurable from the socket. |
-| Key leaks via daemon crash | The key is held in a bash variable. On crash, the process exits and the key is gone. systemd restarts it; the key is re-read from `~/.dsh/.env`. |
+| Key leaks via daemon crash or `ps` | The key is a bash variable, not a `curl` argument. On crash the process exits and the key is gone. systemd restarts it and the line is read again from `~/.dsh/.env`. |
 | Socket hijacking | The socket lives at `~/.dsh/run/llm-gateway.sock`. The cage mounts it read-only. A process outside the cage could connect, but that process is on the host and could read `~/.dsh/.env` anyway. |
 | Agent sends huge prompts | The daemon rejects prompts longer than `MAX_PROMPT_LENGTH` (200k chars, default). |
 | Daemon logs the key | The daemon logs nothing containing `Authorization`, `Bearer`, or the value of the key. Only `connection from <pid>`, `response: <N> bytes`. |
@@ -314,7 +320,7 @@ No changes. The pure function already handles all verdicts and gate exits.
 
 | Step | File | Status |
 |------|------|--------|
-| 1 | `packages/lab/llm-gateway-daemon` | Done — bash script, uses `nc -U`/socat/Python, reads `~/.dsh/.env`, calls DeepInfra API |
+| 1 | `packages/lab/llm-gateway-daemon` | Done — bash script, Python HTTP listener, reads `~/.dsh/.env`, calls DeepInfra API |
 | 2 | `packages/lab/llm-gateway-daemon.service` | Done — systemd user service template |
 | 3 | `packages/lab/cardine-bwrap` | Done — socket bind + `$CARDINE_LLM_SOCKET` env var |
 | 4 | `packages/lab/cardine-review-gate.sh` | Done — `--mode auto` validates transcript structure |
@@ -340,8 +346,13 @@ No changes. The pure function already handles all verdicts and gate exits.
 
 ### Known issues and workarounds
 
-| Issue | Cause | Workaround |
-|-------|-------|------------|
-| `cardine-review-pr.sh` says "LLM gateway not available" when run from host | Script defaulted to `~/.dsh/run/llm-gateway.sock` but `$HOME` resolves to the masked cage path on some systems | Ensure the daemon is running (`systemctl --user status`) and run from a host terminal, not a dsh session. The script also checks `$CARDINE_LLM_SOCKET` if set. |
-| `nc: invalid option -- 'e'` in daemon log | Debian/Ubuntu OpenBSD netcat lists `-e` in help text but rejects it at runtime | Fixed in the daemon: tests `-e` at runtime with `timeout 1 nc -U -l -e /bin/true` and falls back to Python if it fails. |
-| Socket not visible inside an existing cage | bwrap binds the socket only at cage startup. If the daemon starts after the cage, the socket is not mounted. | Restart the dsh session or open a new Zed thread after starting the daemon. The daemon is a systemd user service that starts at login, so this is a one-time issue. |
+| Issue | Cause | Fix |
+|-------|-------|-----|
+| Socket file disappears while systemd still says active | The `EXIT` trap ran for every invocation, including `--status` and `--handle`, and unlinked the socket. `ss` still showed the path; `ls` did not. | The trap is installed only in `start_daemon`. `--status` reports "process up but socket missing" when the file is gone. |
+| `curl --unix-socket` gets no JSON | The listener read one raw `recv` and wrote raw JSON back. curl speaks HTTP. | The Python listener reads `Content-Length`, passes the body to `--handle`, and answers with an HTTP response. |
+| Every request fails with an unbound `API_KEY` | `--handle` is a new process. The parent sourced `~/.dsh/.env` and did not export the key. | `--handle` calls `load_key` itself. The key stays on the host; it is not an argument. |
+| Handler returns nothing (`{"error":"empty handler response"}`) | `read` returns 1 on a JSON body that has no trailing newline, so the loop never keeps the line. | `--handle` uses `cat`. |
+| Auto gate always blocks with "request missing PR diff" | `build_task` writes the request file. The diff is added only in the prompt sent to the model. | `auto` overwrites the request file with the full prompt before the call. |
+| `nc: invalid option -- 'e'` | Debian's nc lists `-e` and rejects it. | The listener is Python only. |
+| Socket not visible inside an existing cage | bwrap binds the socket only at cage startup. | Restart the dsh session after the daemon is up. The service starts at login, so this is a one-time issue. |
+| Dry-run log makes `make links` red | The log quoted the PR diff inside a ` ``` ` fence. The diff contains its own fences, which close the log's fence, and the diff's relative links are then dead. | The log stores the task and the transcript, each in a fence longer than any backtick line inside. The diff stays in `tmp/review/`. |

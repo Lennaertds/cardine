@@ -27,17 +27,19 @@ set -euo pipefail
 
 mode="normal"
 args=()
-skip_next=0
-for arg in "$@"; do
-    if [[ "$skip_next" -eq 1 ]]; then
-        mode="$arg"
-        skip_next=0
-        continue
-    fi
-    case "$arg" in
-        --mode) skip_next=1 ;;
-        *) args+=("$arg") ;;
+while (($#)); do
+    case "$1" in
+        --mode)
+            shift
+            [[ $# -ge 1 ]] || { echo "cardine-review-gate: --mode needs auto or normal" >&2; exit 2; }
+            case "$1" in
+                auto|normal) mode="$1" ;;
+                *) echo "cardine-review-gate: unknown mode '$1'" >&2; exit 2 ;;
+            esac
+            ;;
+        *) args+=("$1") ;;
     esac
+    shift
 done
 set -- "${args[@]}"
 
@@ -118,6 +120,10 @@ if [[ "$mode" == "auto" ]]; then
     [[ "$has_findings" -ge 1 ]] || reasons+=("transcript missing ## Findings block")
     [[ "$has_evidence" -ge 1 ]] || reasons+=("transcript missing ## Evidence block")
     [[ "$has_status" -ge 1 ]] || reasons+=("transcript missing STATUS: line")
+    evidence="$(sed -n '/^## Evidence/,/^STATUS:/p' "$transcript" 2>/dev/null || true)"
+    if ! grep -qE 'gh pr diff|make check|PR diff' <<<"$evidence"; then
+        reasons+=("evidence block does not reference the PR diff or make check")
+    fi
     # Check that the prompt (from the request file) included the diff
     request="${transcript%.transcript}.request"
     if [[ -f "$request" ]]; then

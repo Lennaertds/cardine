@@ -40,6 +40,19 @@ REPO_ROOT="$(git -C "$SELF_DIR" rev-parse --show-toplevel 2>/dev/null || pwd)"
 say() { printf '%s\n' "$*"; }
 die() { printf 'cardine-review-pr: %s\n' "$*" >&2; exit 2; }
 
+# A fence longer than any backtick line in the text. The review log quotes
+# the task and the transcript; a diff inside a short ``` fence closes it, and
+# the links that leak out fail `make links`.
+md_fence() {
+    local text="$1" n=3 line
+    while IFS= read -r line; do
+        if [[ "$line" =~ ^(\`+)$ ]]; then
+            (( ${#BASH_REMATCH[1]} >= n )) && n=$(( ${#BASH_REMATCH[1]} + 1 ))
+        fi
+    done <<<"$text"
+    printf '%*s' "$n" '' | tr ' ' '`'
+}
+
 # Shared readiness checks for automated and sibling paths.
 runner_ready() {
     [[ -f "$PROMPT" ]] || die "reviewer prompt missing: $PROMPT"
@@ -226,6 +239,9 @@ write_log() {
     log="$log_dir/${stamp}-pr${pr}.md"
     verdict="$(grep -E '^STATUS: (MERGED|REJECTED|APPROVED)' <<<"$out" | tail -1 || true)"
     [[ -d "$log_dir" ]] || die "log folder missing: $log_dir — a stale checkout? The folder is part of this branch; run 'git checkout' from your terminal and never from the agent"
+    local task_fence out_fence
+    task_fence="$(md_fence "$task")"
+    out_fence="$(md_fence "$out")"
     {
         printf '# Review of PR #%s\n\n' "$pr"
         printf -- '- **Run:** %s (UTC), %s\n' "$stamp" "$([[ "$dry" -eq 1 ]] && echo 'dry run — nothing merged' || echo 'real run — may merge')"
@@ -235,8 +251,8 @@ write_log() {
         printf -- '- **Exit code:** %s\n' "$rc"
         printf -- '- **Duration:** %ss\n' "$secs"
         printf -- '- **Verdict:** %s\n\n' "${verdict:-none}"
-        printf '## Task handed to the reviewer\n\n```\n%s\n```\n\n' "$task"
-        printf '## Transcript\n\n```\n%s\n```\n' "$out"
+        printf '## Task handed to the reviewer\n\n%s\n%s\n%s\n\n' "$task_fence" "$task" "$task_fence"
+        printf '## Transcript\n\n%s\n%s\n%s\n' "$out_fence" "$out" "$out_fence"
         if [[ -n "$events" && -f "$events" ]]; then
             printf '\n## Event stream (--json)\n\n```jsonl\n%s\n```\n' "$(cat "$events")"
         fi
@@ -436,13 +452,17 @@ cmd_auto() {
     rm -f "$transcript"
     say "request: $dir/pr${pr}.request"
 
-    # Build the full prompt: request text + PR diff + make check output
+    # Build the full prompt: request text + PR diff + make check output.
+    # Overwrite the request file with that prompt. The auto gate looks there
+    # for the diff; build_task alone never contains it, so every auto review
+    # was blocked with "request missing PR diff".
     say "reading PR diff and running make check…"
     prompt="$(build_auto_prompt "$pr" "$base" "$dry")"
+    printf '%s\n' "$prompt" >"$dir/pr${pr}.request"
 
     say "calling LLM gateway at ${socket}…"
-    response="$(printf '{"prompt":%s}\n' "$(printf '%s' "$prompt" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))')" | \
-        curl -s --max-time 180 --unix-socket "$socket" http://localhost/ -d @- 2>/dev/null)" || rc=$?
+    response="$(printf '%s' "$prompt" | python3 -c 'import json,sys; print(json.dumps({"prompt": sys.stdin.read()}))' | \
+        curl -s --max-time 180 --unix-socket "$socket" http://localhost/ --data-binary @- 2>/dev/null)" || rc=$?
 
     if [[ "${rc:-0}" -ne 0 ]]; then
         die "LLM gateway call failed (curl exit ${rc:-0})"
@@ -467,11 +487,13 @@ except Exception as e:
 
     # Run the gate with --mode auto, writing the Gate block to a proper log file
     local gate_rc=0 log_path
-    log_path="$REPO_ROOT/docs/work/reviews/$(date -u +%Y-%m-%dT%H-%M-%SZ)-pr${pr}-auto.md"
-    # Write the review log first
-    write_log "$pr" "$dry" "$(cat "$dir/pr${pr}.request")" "$(cat "$transcript")" 0 0 "" "$base"
-    # The gate appends its block to the newest matching log
-    log_path="$REPO_ROOT/docs/work/reviews/$(ls -t "$REPO_ROOT/docs/work/reviews" | grep -- "-pr${pr}" | head -1)"
+    # Write the review log first. write_log names it <stamp>-pr<n>.md.
+    # Match that suffix only: "-pr1" also matches -pr15.md.
+    # Log the task, not the diff. The diff stays in the request file (gitignored).
+    # A diff quoted into docs/work/reviews breaks `make links` when its own
+    # code fences close the log's fence.
+    write_log "$pr" "$dry" "$task" "$(cat "$transcript")" 0 0 "" "$base"
+    log_path="$REPO_ROOT/docs/work/reviews/$(ls -t "$REPO_ROOT/docs/work/reviews" | grep -E -- "-pr${pr}\\.md$" | head -1)"
     bash "$SELF_DIR/cardine-review-gate.sh" 0 "$log_path" - "$transcript" --mode auto || gate_rc=$?
 
     # Run the decision and act
