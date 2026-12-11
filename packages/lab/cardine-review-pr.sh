@@ -8,15 +8,17 @@
 # nothing from the agent that opened the PR. It either merges
 # (`gh pr merge --squash --delete-branch`) or rejects and comments.
 #
-# This script is a HOST tool: a new dsh profile cannot be created from inside
-# the cage (~/.dsh/profiles is read-only there). Run it from your own
-# terminal. It has two jobs:
+# This script needs a writable ~/.dsh: the dsh boot writes cordis.yml into the
+# profile dir on every start. That is why it runs from your terminal, and why
+# the agent cannot start the reviewer from inside its cage. It has two jobs:
 #   setup    create the headless profile + reviewer overlay (idempotent)
 #   review   run the reviewer and report the STATUS line
 #
 # Design notes:
 #   - The reviewer runs under dsh, not under cardine-bwrap. headless mounts its
 #     own sandbox provider; the cardine cage runner cannot nest a second PTY.
+#   - The reviewer inherits DEEPSEEK_API_KEY from the caller and nothing else:
+#     a cage strips .env, so the key can only come from the parent process.
 #   - `--dry-run` never merges: the prompt says so and the merge line is
 #     removed from the task.
 #   - Exit status: 0 merged/approved, 1 rejected, 2 setup or run failure.
@@ -26,6 +28,10 @@ SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROFILE_NAME="${CARDINE_REVIEWER_PROFILE:-cardine-reviewer}"
 PROMPT="${SELF_DIR}/prompts/pr-reviewer.md"
 OVERLAY="${SELF_DIR}/prompts/pr-reviewer-profile.patch.yml"
+# Installed as the profile's AGENTS.md: a user-global file wins the instruction
+# chain by being broader, so the repo root AGENTS.md no longer reaches the
+# reviewer. This is the "own box, own rules" half of the reviewer.
+PROFILE_INSTRUCTIONS="${SELF_DIR}/prompts/cardine-reviewer.AGENTS.md"
 REPO_ROOT="$(git -C "$SELF_DIR" rev-parse --show-toplevel 2>/dev/null || pwd)"
 
 say() { printf '%s\n' "$*"; }
@@ -76,6 +82,9 @@ EOF
     repo_esc="$(printf '%s\n' "$REPO_ROOT" | sed 's/[&\\]/\\&/g')"
     sed "s#\${REPO_ROOT}#${repo_esc}#g" "$OVERLAY" >"$dir/reviewer.patch.yml"
     say "wrote $dir/reviewer.patch.yml (repo: $REPO_ROOT)"
+    [[ -f "$PROFILE_INSTRUCTIONS" ]] || die "reviewer instructions missing: $PROFILE_INSTRUCTIONS"
+    cp "$PROFILE_INSTRUCTIONS" "$dir/AGENTS.md"
+    say "wrote $dir/AGENTS.md (reviewer rules instead of the repo's)"
 }
 
 run_review() {
@@ -94,15 +103,26 @@ run_review() {
     reviewer_ready
     local dir="${DSH_HOME:-$HOME/.dsh}/profiles/${PROFILE_NAME}"
     [[ -f "$dir/reviewer.patch.yml" ]] || die "reviewer profile missing — run: $0 setup"
+    # A stale install is the silent failure: the reviewer silently falls back
+    # to the dev AGENTS.md. Compare, do not guess.
+    cmp -s "$PROFILE_INSTRUCTIONS" "$dir/AGENTS.md" 2>/dev/null \
+        || die "reviewer AGENTS.md missing or stale — run: $0 setup"
+
+    # The base is the PR's own base branch, not a guess: a stacked PR (#8 on
+    # feat/sandbox-git-doors) was reviewed against main and the reviewer would
+    # have called the stack's own commits "unrelated edits".
+    local base
+    base="$(gh pr view "$pr" --json baseRefName -q .baseRefName 2>/dev/null || true)"
+    [[ -n "$base" ]] || die "cannot read the base branch of PR #$pr (gh pr view) — is the PR open?"
 
     local task
     task="$(cat "$PROMPT")
 
 PR number: ${pr}
 Repository: ${REPO_ROOT} (origin: $(git -C "$REPO_ROOT" remote get-url origin))
-Base branch: main"
+Base branch: ${base}"
     if [[ "$dry" -eq 1 ]]; then
-        task+=$'\n\nDRY RUN: inspect only. Never run `gh pr merge`; answer STATUS: APPROVED or STATUS: REJECTED.'
+        task+=$'\n\nDRY RUN: inspect only. Answer STATUS: APPROVED or STATUS: REJECTED.'
     fi
 
     local out rc=0 started ended events
@@ -120,22 +140,65 @@ Base branch: main"
     # at 8 KiB and truncates exactly the diffs the reviewer spent calls on
     # (measured 2026-12-11: "truncated":true on the PR diff). The gate counts
     # tool calls from the `tool_call` card by default, not from that stream.
-    out="$(cd "$REPO_ROOT" && dsh --profile "$PROFILE_NAME" \
+    #
+    # The key: a cage strips .env, so the reviewer cannot find the API key by
+    # itself — it can only inherit it from the process that starts it. The
+    # agent's cage DOES have it in its environment (that is how the agent
+    # thinks), so exactly that one variable is handed over; everything else
+    # (SSH_AUTH_SOCK, the rest of the env) stays with the caller.
+    # Not "you started it wrong": the key normally lives only inside the agent's
+    # cage (the dsh process that the Zed agent server started), so a plain
+    # terminal has no way to see it. Say where it can come from, in order.
+    [[ -n "${DEEPSEEK_API_KEY:-}" ]] || die "no DEEPSEEK_API_KEY in this environment — the reviewer cannot reach the model without it. Give this shell one of:
+  - ask the agent: 'run the reviewer for PR $pr' (its cage has the key);
+  - key file:  printf 'DEEPSEEK_API_KEY=%s\\n' '<key>' > ${DSH_HOME:-$HOME/.dsh}/.env && chmod 600 ${DSH_HOME:-$HOME/.dsh}/.env   (dsh reads it at boot; also fixes every other headless run);
+  - one shot:  DEEPSEEK_API_KEY=<key> bash $0 $pr"
+    out="$(cd "$REPO_ROOT" && DEEPSEEK_API_KEY="$DEEPSEEK_API_KEY" \
+        dsh --profile "$PROFILE_NAME" \
         --patch "$shared" \
         --patch "$dir/reviewer.patch.yml" - <<<"$task" 2>&1)" || rc=$?
     ended="$(date +%s)"
     printf '%s\n' "$out" >"$events"
     [[ "${VERBOSE:-0}" == 1 ]] && say "$out"
-    ( write_log "$pr" "$dry" "$task" "$out" "$rc" "$((ended - started))" "$events" )
+    ( write_log "$pr" "$dry" "$task" "$out" "$rc" "$((ended - started))" "$events" "$base" )
     local status_line
     status_line="$(grep -E '^STATUS: (MERGED|REJECTED|APPROVED)' <<<"$out" | tail -1 || true)"
     say "${status_line:-STATUS: (none)}"
     local log_path="$REPO_ROOT/docs/work/reviews/$(ls -t "$REPO_ROOT/docs/work/reviews" | grep -- "-pr${pr}.md$" | head -1)"
     # The deterministic half: tool-call count plus the gate run on the host.
-    # It never touches the branch; it only decides whether an automatic merge
-    # is allowed, and the caller reads that from its exit code.
+    # It never touches the branch; its exit code only says whether an automatic
+    # merge is allowed, which review-decision.sh below turns into an action.
     local gate_rc=0 why
     bash "$gate" "$((ended - started))" "$log_path" "$events" "$log_path" || gate_rc=$?
+    # The decision, then the merge when — and only when — the table says so.
+    # The reviewer never merges: its REJECTED is final (and becomes a PR
+    # comment), its APPROVED is a proposal that needs the host gate. Both halves
+    # are written into the log, so the PR carries its own reason.
+    local final_status merge_rc=0 line
+    final_status="$(grep -E '^STATUS: (MERGED|REJECTED|APPROVED)' <<<"$out" | tail -1 | sed 's/^STATUS: \([A-Z]*\).*/\1/' || true)"
+    line="$(bash "${SELF_DIR}/review-decision.sh" "${final_status:-none}" "$gate_rc" "$([[ "$dry" -eq 1 ]] && echo dry || true)")"
+    {
+        printf '\n## Decision (host)\n\n'
+        printf -- '- **Reviewer verdict:** %s\n' "${final_status:-none}"
+        printf -- '- **Host gate:** exit %s\n' "$gate_rc"
+        printf -- '- **Action:** %s\n' "$line"
+    } >>"$log_path"
+    case "$line" in
+        merge\ real\ *)
+            gh pr merge "$pr" --squash --delete-branch >/dev/null 2>&1 || merge_rc=$?
+            printf -- '- **Merge:** %s\n' "$([[ "$merge_rc" -eq 0 ]] && echo 'done (--squash --delete-branch)' || echo "FAILED, exit $merge_rc")" >>"$log_path"
+            ;;
+        hold*)
+            # The author reads the PR, not the log: the findings go there.
+            if [[ "${final_status:-none}" == REJECTED ]]; then
+                local body
+                body="$(sed -n '/^## Findings/,/^## Evidence/p' <<<"$out" | sed '${/^## Evidence$/d;}')"
+                [[ -n "$body" ]] || body="$(sed -n '/^## Findings/,/^STATUS:/p' <<<"$out")"
+                gh pr comment "$pr" --body "${body:-Reviewer rejected without a findings block; see docs/work/reviews.}" >/dev/null 2>&1 || true
+                printf -- '- **PR comment:** %s\n' 'posted (findings)' >>"$log_path"
+            fi
+            ;;
+    esac
     why="$(sed -n '/^Blocking:/,/^```/p' "$log_path" | grep '^- ' | head -2 | tr '\n' ' ')"
     if [[ "$gate_rc" -eq 0 ]]; then
         say "gate: auto-merge allowed"
@@ -143,6 +206,10 @@ Base branch: main"
         say "gate: NO auto-merge — ${why:-see the Gate block in the log}"
     fi
     rm -f "$events"
+    if [[ "$line" == merge\ real\ * && "$merge_rc" -ne 0 ]]; then
+        notify "$notify" "PR #${pr}: merge failed" "gh pr merge exited ${merge_rc}" critical
+        return 2
+    fi
     if [[ "$rc" -ne 0 ]]; then
         notify "$notify" "PR #${pr} reviewer failed (exit ${rc})" \
             "$(grep '^dsh:' <<<"$out" | tail -1 || true)" critical
@@ -155,13 +222,13 @@ Base branch: main"
         return 2
     fi
     case "$status" in
-        STATUS:\ MERGED*)
-            notify "$notify" "PR #${pr} merged" "${status#*| }"
-            return 0
-            ;;
-        STATUS:\ APPROVED*)
-            notify "$notify" "PR #${pr} approved (dry run)" "${status#*| }"
-            return 0
+        STATUS:\ MERGED*|STATUS:\ APPROVED*)
+            if [[ "$line" == merge\ real\ * ]]; then
+                notify "$notify" "PR #${pr} merged" "${status#*| }"
+                return 0
+            fi
+            notify "$notify" "PR #${pr}: no merge — $line" "${status#*| }" critical
+            return 2
             ;;
         *)
             notify "$notify" "PR #${pr} rejected" "${status#*| }" critical
@@ -174,7 +241,7 @@ Base branch: main"
 # and a false one can be spotted later. The log is the transcript, not a
 # summary: nothing is rewritten on the way in.
 write_log() {
-    local pr="$1" dry="$2" task="$3" out="$4" rc="$5" secs="$6" events="${7:-}"
+    local pr="$1" dry="$2" task="$3" out="$4" rc="$5" secs="$6" events="${7:-}" base="${8:-}"
     local log_dir="$REPO_ROOT/docs/work/reviews"
     local stamp log verdict
     stamp="$(date -u +%Y-%m-%dT%H-%M-%SZ)"
@@ -186,6 +253,7 @@ write_log() {
         printf -- '- **Run:** %s (UTC), %s\n' "$stamp" "$([[ "$dry" -eq 1 ]] && echo 'dry run — nothing merged' || echo 'real run — may merge')"
         printf -- '- **Commit:** %s\n' "$(git -C "$REPO_ROOT" rev-parse HEAD)"
         printf -- '- **Branch:** %s\n' "$(git -C "$REPO_ROOT" symbolic-ref --short HEAD 2>/dev/null || echo detached)"
+        printf -- '- **Base:** %s\n' "${base:-unknown}"
         printf -- '- **Exit code:** %s\n' "$rc"
         printf -- '- **Duration:** %ss\n' "$secs"
         printf -- '- **Verdict:** %s\n\n' "${verdict:-none}"

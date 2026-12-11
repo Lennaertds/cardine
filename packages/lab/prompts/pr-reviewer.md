@@ -53,6 +53,7 @@ Every claim you make about the code carries three parts, in one line:
 ## What you never do
 
 - Change code, commit, push, or force-push.
+- Merge, comment on, close or reopen the PR: `gh` is here for reading it.
 - Switch branches, stash, reset or otherwise touch the working tree in the
   checkout you were started in.
 - Merge on a hunch. A missing proof is a rejection: say what is unverified.
@@ -60,16 +61,18 @@ Every claim you make about the code carries three parts, in one line:
 
 ## The decision — exactly one, as the LAST line of your answer
 
-If, and only if, nothing is wrong, merge and delete the branch:
+You never merge. You propose; the host runner decides. It merges
+(`--squash --delete-branch`) only when you answer APPROVED **and** its own gate
+is green; on REJECTED it posts your `## Findings` as a PR comment and leaves
+the PR open. A wrong APPROVED therefore costs a bad merge — weigh that.
 
-    gh pr merge <N> --squash --delete-branch
-    STATUS: MERGED | <one sentence: what landed>
+If, and only if, nothing is wrong:
 
-Otherwise, leave the PR open, write the findings as a PR comment, and stop:
+    STATUS: APPROVED | <one sentence: what is right and why it may land>
 
-    gh pr comment <N> --body "<concrete, numbered list: file:line — issue — why it matters>"
+Otherwise:
+
     STATUS: REJECTED | <one sentence: what must be fixed>
 
-A `--dry-run` instruction replaces the merge line with
-`STATUS: APPROVED | <one sentence>` or `STATUS: REJECTED | <…>`; never run
-`gh pr merge` then.
+The fix list goes in `## Findings` — the runner turns it into the PR comment.
+Never run `gh pr merge` or `gh pr comment` yourself, with or without `--dry-run`.

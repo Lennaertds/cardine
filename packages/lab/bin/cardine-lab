@@ -31,7 +31,7 @@ Usage: cardine-lab <command> [options]
   speed [opts]        alias for doctor. Options: --quick --log <path>
   requirements       pre-flight: check every env requirement, with a fix per error (--dry-run to audit)
   which-model         rank and ping configured models, then recommend one
-  review <pr> [opts]  independent reviewer: inspect PR, merge or reject it.
+  review <pr> [opts]  independent reviewer: inspect PR, approve or reject it.
                       Options: --dry-run (review only, never merge)
   version             version of this package
   -h, --help          this help
