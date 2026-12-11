@@ -31,8 +31,16 @@ REPO_ROOT="$(git -C "$SELF_DIR" rev-parse --show-toplevel 2>/dev/null || pwd)"
 say() { printf '%s\n' "$*"; }
 die() { printf 'cardine-review-pr: %s\n' "$*" >&2; exit 2; }
 
+# A reviewer that runs inside the cage cannot use gh/git/make and will invent
+# failures (measured twice on PR #6). The cage is recognisable by its own /tmp
+# mount; refuse instead of producing a verdict nobody should trust.
+in_cage() { grep -qs " /tmp " /proc/self/mountinfo; }
+
 setup() {
     command -v dsh >/dev/null 2>&1 || die "dsh not on PATH"
+    if in_cage; then
+        die "setup runs on the host, not inside the cage (~/.dsh/profiles is read-only there)"
+    fi
     local dir="${DSH_HOME:-$HOME/.dsh}/profiles/${PROFILE_NAME}"
     # The CLI cannot create a profile in this release (it fails closed on the
     # mkdir of the profile dir), so the manifest is written here; initProfile
@@ -71,6 +79,9 @@ run_review() {
         esac
     done
     [[ -f "$PROMPT" ]] || die "reviewer prompt missing: $PROMPT"
+    if in_cage; then
+        die "run the reviewer from the host terminal: inside the cage dsh cannot write its profile and gh/git/make cannot run, so any verdict would be fiction"
+    fi
     local dir="${DSH_HOME:-$HOME/.dsh}/profiles/${PROFILE_NAME}"
     [[ -f "$dir/reviewer.patch.yml" ]] || die "reviewer profile missing — run: $0 setup"
 
