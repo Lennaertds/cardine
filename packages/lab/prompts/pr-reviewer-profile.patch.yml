@@ -2,48 +2,41 @@
 # (cardine-review-pr.sh setup writes it into the reviewer profile; the template lives
 # here so the rule is in the repo, not in someone's home directory).
 #
-# The reviewer is a different role from the dev agent: the same repo, but a
-# body that must be read-only and must never sign, push or merge on a hunch.
+# THE REVIEWER IS A NORMAL AGENT: same cage, same tools, same writes as the dev
+# agent. What makes it a reviewer is not a smaller body, it is three things:
+#   1. it starts from zero — no chat history, its own AGENTS.md, and the PR
+#      number as its only input;
+#   2. its job is to judge, not to fix;
+#   3. it does not merge: review-decision.sh decides and the caller merges.
 #
-# IT RUNS UNDER THE SAME CAGE AS THE AGENT. No exception, ever.
-# It was briefly `danger-full-access` (2026-12-11) because the cage at that
-# moment could not run `gh` or `make`; that excuse died with the cage fix in
-# PR #7, and the setting survived as a hole: an uncaged reviewer can read
-# ~/.dsh/.env and every secret on the host, spawned by an agent. User's words:
-# "WHY WOULD WE WANT A REVIEWER TO START IN DANGER_FULL_ACCESS? NO WAY."
-# So: cage first, and if a command cannot run inside the cage the review says
-# so (`gate: not run`) instead of buying the right to run by leaving the cage.
+# Two wrong turns are recorded here so they are not repeated (2026-12-11):
+#   - `danger-full-access`: an uncaged reviewer, startable by an agent, able to
+#     read ~/.dsh/.env and every secret. The user's answer: "NO WAY."
+#   - a read-only reviewer with no ssh-agent socket: extra knobs, less agent,
+#     no gain — the cage is already the boundary.
 - id: sandbox
   config:
-    # Same runner as the agent, with the reviewer's own knobs (see below) so
-    # the workspace is read-only and no ssh-agent socket is forwarded: the
-    # reviewer has no reason to sign anything, and a socket it does not have
-    # is one less way to publish a forged commit.
+    # The same runner the dev agent uses. `gh`, `git`, `make` and writes all
+    # work inside it.
     runnerCommand:
       - ${REPO_ROOT}/packages/lab/cardine-bwrap
     runnerFailureSignatures:
       - 'bwrap: '
-# The two reviewer knobs are env, not config (a cage inside a cage inherits
-# nothing), so they belong in the launcher — the Zed entry's `env`:
-#   CARDINE_BWRAP_PROFILE=cardine       the agent's ro surface (.dsh, .config)
-#   CARDINE_BWRAP_READONLY=1            workspace read-only
-#   CARDINE_BWRAP_NO_AGENT=1            no ssh-agent socket
-# `cardine-review-pr.sh setup` prints this block; the runner refuses to review
-# if the reviewer is not in the cage at all (see check_reviewer_cage).
+# The cage knobs are env (a nested cage inherits nothing), so the launcher
+# passes them — in the Zed entry: "CARDINE_BWRAP_PROFILE": "cardine".
+# `cardine-review-pr.sh setup` prints the exact env block.
 
-# No file writes, no patches: the reviewer cannot "help".
-# This stays even though the cage makes writes fail anyway: two layers, and
-# the tool layer is the one that also stops the in-process fs tools, which the
-# cage does not cover (ADR 0016).
+# The same file tools as the dev agent. Inherited from the base profile; this
+# row is explicit so a change here shows up in review.
 - id: tool-fs
   config:
     read: true
     readImage: true
-    write: false
-    edit: false
-    applyPatch: false
+    write: true
+    edit: true
+    applyPatch: true
 
-# No web, no todo, no goals: nothing that widens the surface.
+# No web, no todo, no goals: the same narrow surface the dev agent has.
 - id: tool-web
   disabled: true
 - id: tool-todo
@@ -51,7 +44,5 @@
 - id: tool-goal
   disabled: true
 
-# The role's rules are NOT the repo's AGENTS.md: `cardine-review-pr.sh setup`
-# installs prompts/cardine-reviewer.AGENTS.md as the profile's own AGENTS.md,
-# which the instruction chain loads as user-global — broader than the project
-# file, so the repo's dev rules never reach the reviewer.
+# The role is carried by prompts/cardine-reviewer.AGENTS.md, which `setup`
+# installs as the profile's own AGENTS.md: same repo, same powers, own rules.

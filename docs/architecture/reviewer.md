@@ -18,7 +18,7 @@
          │                 └─ ~/.dsh/.env : MASKED (0 bytes)  ← the agent never sees the key
          │
          └────────────────► dsh --profile cardine-reviewer   → the reviewer (it judges)
-                           ├─ shell:      cardine-bwrap      (workspace RO, no ssh-agent)
+                           ├─ shell:      cardine-bwrap      (same as the agent)
                            ├─ fs tools:   read only (write/edit/applyPatch off)
                            └─ ~/.dsh/.env : read at boot, but ~/.dsh is ro + masked in its cage
 ```
@@ -72,15 +72,16 @@ cannot see something*.
 final. Reason it survived that long: it was written when the cage could not run
 `gh` or `make`, and nobody re-checked the reason after PR #7 fixed the cage.
 
-What the reviewer gets instead (`packages/lab/prompts/pr-reviewer-profile.patch.yml`):
+The reviewer is **not** a smaller body: the user's rule is that it is a normal
+agent, same tools and same writes. What is removed is only the one thing that
+is never acceptable — leaving the cage
+(`packages/lab/prompts/pr-reviewer-profile.patch.yml`):
 
 | Setting | Value | Why |
 |---|---|---|
 | `sandbox.runnerCommand` | `cardine-bwrap` | same cage as the agent |
-| `CARDINE_BWRAP_PROFILE` | `cardine` | ro surface: `.dsh`, `.config`, `.jarvis` |
-| `CARDINE_BWRAP_READONLY` | `1` | **workspace ro** (`--ro-bind`; tested: `Read-only file system`) |
-| `CARDINE_BWRAP_NO_AGENT` | `1` | **no ssh-agent** — the reviewer cannot sign or push |
-| `tool-fs` write/edit/applyPatch | `false` | the in-process tools the cage does not cover |
+| `CARDINE_BWRAP_PROFILE` | `cardine` | the same surface the dev agent has |
+| `tool-fs` write/edit/applyPatch | `true` | same tools as the dev agent |
 
 Two guards, so this cannot regress silently:
 `cardine-review-pr.sh` refuses to run if the installed overlay says
@@ -91,14 +92,16 @@ Two guards, so this cannot regress silently:
 
 No IPC and no steering: the reviewer is a pure function from files to files.
 
-1. `cardine-review-pr.sh request <n> [--dry-run]`
+1. **Start and wait, one command:** `cardine-review-pr.sh start <n> [--dry-run]`
    → writes `tmp/review/pr<n>.request` (gitignored; readable by bash *and* the
-   read tool — that is why it is in the repo and not in `/run/user`).
+   read tool — that is why it is in the repo and not in `/run/user`), then
+   polls for the answer (`cardine-review-pr.sh wait <n>` alone re-waits;
+   `CARDINE_REVIEW_TIMEOUT` seconds, default 900).
 2. In Zed, the `DeepSeek Harness (cardine-reviewer)` agent reads that file,
    reviews the PR, and writes its whole answer to `tmp/review/pr<n>.transcript`.
-3. `cardine-review-pr.sh from-transcript <n>`
-   → runs the gate, writes a **Gate** and a **Decision** block into
-   `docs/work/reviews/<ts>-pr<n>.md`. It judges; it does not merge.
+3. When the file appears, `start` runs the gate and writes a **Gate** and a
+   **Decision** block into `docs/work/reviews/<ts>-pr<n>.md`. It judges; it
+   does not merge. (`from-transcript <n>` is the same step on its own.)
 
 `cardine-review-pr.sh <n>` (no verb) is the one-shot path for a shell that can
 write `~/.dsh` (your terminal). It cannot run from the agent's cage: the dsh

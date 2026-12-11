@@ -18,7 +18,7 @@ never touches the terminal.
 Constraints, all non-negotiable:
 
 1. The reviewer **cannot see the API key**, ever.
-2. The reviewer runs **in the cage**, with less reach than the agent.
+2. The reviewer runs **in the cage**, as a normal agent (same tools, same writes).
 3. The reviewer **never merges**; a deterministic script decides.
 4. No cage escape and no host process started by the agent.
 
@@ -26,10 +26,10 @@ Constraints, all non-negotiable:
 
 | Piece | File | State |
 |---|---|---|
-| Reviewer overlay, back in the cage | `packages/lab/prompts/pr-reviewer-profile.patch.yml` | done |
-| Cage knobs `READONLY` / `NO_AGENT` | `packages/lab/cardine-bwrap` | done + measured |
+| Reviewer overlay: in the cage, normal agent (writes on) | `packages/lab/prompts/pr-reviewer-profile.patch.yml` | done |
+| Cage knobs `READONLY` / `NO_AGENT` | `packages/lab/cardine-bwrap` | exist, but the reviewer does **not** use them (user: reviewer = normal agent) |
 | Cage guard (`check_reviewer_cage`) | `packages/lab/cardine-review-pr.sh` | done, tested against the old overlay |
-| `request` / `from-transcript` (sibling) | `packages/lab/cardine-review-pr.sh` | done, tested with a stub |
+| `start` (request + wait + judge), `wait`, `from-transcript` | `packages/lab/cardine-review-pr.sh` | done, tested with a stub |
 | One-shot `review <n>` | same | unchanged |
 | Decision table | `packages/lab/review-decision.sh` | done |
 | Gate (tool calls + host `make check`) | `packages/lab/cardine-review-gate.sh` | done |
@@ -52,11 +52,14 @@ Constraints, all non-negotiable:
 
 ## Open items, in order
 
-1. **First real run.** Restart Zed, start a thread on
+1. **First real run.** Run `cardine-review-pr.sh start <n> --dry-run` (it
+   writes the request and waits). Restart Zed, start a thread on
    `DeepSeek Harness (cardine-reviewer)`, point it at
-   `tmp/review/pr10.request`, let it write `tmp/review/pr10.transcript`, then
-   `cardine-review-pr.sh from-transcript 10`. Expect either a real verdict or
-   a clean failure naming the missing piece. **This is the whole test.**
+   `tmp/review/pr<n>.request`, let it write `tmp/review/pr<n>.transcript`.
+   The waiting command then reports the decision. Expect either a real
+   verdict or a clean failure naming the missing piece. **This is the whole
+   test.** `setup` must be re-run after this branch merges — the overlay on
+   disk is still the uncaged one until then.
 2. **The reviewer may still not run `gh`/`make` inside the cage.** The overlay
    reason for `danger-full-access` was exactly this. If it reproduces, the fix
    is a cage surface for the reviewer (network + the `gh` hosts file are already

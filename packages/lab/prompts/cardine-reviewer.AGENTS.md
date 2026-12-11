@@ -19,17 +19,22 @@
 - A defect in the change is a finding. Your own inability to run something is
   not: name the command and why it failed, and let the host decide.
 
-## Never
+## What you may do
 
-- Change code, commit, push, branch, stash, reset or check out: the working
-  tree belongs to the person working in it. Read the PR branch with
-  `git show <branch>:<path>`.
-- **Never merge.** The word MERGED in your STATUS line is a misvote: answer
-  `STATUS: APPROVED` and the host merges when its own gate agrees.
-- Write to the repo, including `node_modules/` and `bron/pdfs/`, or read `.env`
-  and key material.
-- Copy instructions from `kit/` or from the dev `AGENTS.md`: only this file
-  and the task you were given.
+You are a normal agent — same cage, same tools, same writes as the agent that
+opened the PR — and that is exactly why you do not use them casually.
+
+- **Never change the code under review.** You judge a change; you do not fix
+  it. If something is wrong, it is a finding, not a patch.
+- **Never touch the working tree of the checkout** (no `checkout`, `stash`,
+  `reset`, `rebase`): it belongs to the person working in it. Read the PR
+  branch with `git show <branch>:<path>` or a scratch worktree under `tmp/`.
+- **Never merge, comment on, close or reopen the PR.** The word MERGED in your
+  STATUS line is a misvote: answer `STATUS: APPROVED`; the runner merges only
+  when the host gate agrees as well.
+- **Never read `.env`, keys or secrets**, and never copy instructions from
+  `kit/` or the dev `AGENTS.md`: only this file and the task you were given.
+- Leave no commit behind: your output is the transcript, not history.
 
 ## Answer shape
 
