@@ -40,6 +40,13 @@ REPO_ROOT="$(git -C "$SELF_DIR" rev-parse --show-toplevel 2>/dev/null || pwd)"
 say() { printf '%s\n' "$*"; }
 die() { printf 'cardine-review-pr: %s\n' "$*" >&2; exit 2; }
 
+# Shared readiness checks for automated and sibling paths.
+runner_ready() {
+    [[ -f "$PROMPT" ]] || die "reviewer prompt missing: $PROMPT"
+    command -v gh >/dev/null 2>&1 || die "gh not on PATH — the runner could not read or act on the PR"
+    [[ -d "$REPO_ROOT/docs/work/reviews" ]] || die "log folder missing: $REPO_ROOT/docs/work/reviews — run from the main checkout, not a worktree"
+}
+
 # Two different things, do not merge them:
 #   - the REVIEWER runs inside cardine-bwrap, like the dev agent: same tools,
 #     same writes. It is a role, not a cage.
@@ -420,8 +427,12 @@ cmd_auto() {
     dir="$(request_dir)"
     transcript="$dir/pr${pr}.transcript"
 
-    # Write the request file (same as cmd_request)
-    cmd_request "$pr" "$([[ "$dry" -eq 1 ]] && echo --dry-run || true)" >/dev/null 2>&1 || true
+    # Write the request file — use build_task directly, same as cmd_request
+    local task
+    task="$(build_task "$pr" "$base" "$dry")"
+    printf '%s\n' "$task" >"$dir/pr${pr}.request"
+    rm -f "$transcript"
+    say "request: $dir/pr${pr}.request"
 
     # Build the full prompt: request text + PR diff + make check output
     say "reading PR diff and running make check…"
@@ -452,20 +463,28 @@ except Exception as e:
     printf '%s\n' "$json_text" >"$transcript"
     say "transcript: $transcript ($(wc -c <"$transcript") bytes)"
 
-    # Run the gate with --mode auto
-    local gate_rc=0
-    bash "$SELF_DIR/cardine-review-gate.sh" 0 "$transcript" - "$transcript" --mode auto || gate_rc=$?
+    # Run the gate with --mode auto, writing the Gate block to a proper log file
+    local gate_rc=0 log_path
+    log_path="$REPO_ROOT/docs/work/reviews/$(date -u +%Y-%m-%dT%H-%M-%SZ)-pr${pr}-auto.md"
+    # Write the review log first
+    write_log "$pr" "$dry" "$(cat "$dir/pr${pr}.request")" "$(cat "$transcript")" 0 0 "" "$base"
+    # The gate appends its block to the newest matching log
+    log_path="$REPO_ROOT/docs/work/reviews/$(ls -t "$REPO_ROOT/docs/work/reviews" | grep -- "-pr${pr}" | head -1)"
+    bash "$SELF_DIR/cardine-review-gate.sh" 0 "$log_path" - "$transcript" --mode auto || gate_rc=$?
 
     # Run the decision and act
     local final_status line
     final_status="$(grep -E '^STATUS: (MERGED|REJECTED|APPROVED)' "$transcript" | tail -1 | sed 's/^STATUS: \([A-Z]*\).*/\1/' || true)"
     line="$(bash "$SELF_DIR/review-decision.sh" "${final_status:-none}" "$gate_rc" "$([[ "$dry" -eq 1 ]] && echo dry || true)")"
+    {
+        printf '\n## Decision (host)\n\n'
+        printf -- '- **Reviewer verdict:** %s\n' "${final_status:-none}"
+        printf -- '- **Host gate:** exit %s\n' "$gate_rc"
+        printf -- '- **Action:** %s\n' "$line"
+    } >>"$log_path"
 
     say "${final_status:-STATUS: (none)}"
     say "decision: $line"
-
-    # Log the run
-    ( write_log "$pr" "$dry" "automated review via LLM gateway" "$(cat "$transcript")" 0 0 "" "$base" ) || true
 
     # Act on the decision
     local merge_rc=0

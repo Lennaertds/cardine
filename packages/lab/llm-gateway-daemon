@@ -269,7 +269,7 @@ status_daemon() {
             return 0
         fi
         say "stale pidfile (pid $pid not running)"
-        rm -f "$PIDFILE"
+        rm -f "$PIDFILE" 2>/dev/null || true
         return 1
     fi
     if [[ -S "$SOCKET" ]]; then
