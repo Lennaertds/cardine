@@ -38,6 +38,11 @@ opened the PR — and that is exactly why you do not use them casually.
 
 ## Answer shape
 
+Your answer is a **file**, not chat text: write it to the transcript path the
+task gives (`tmp/review/pr<N>.transcript`), all of it, and confirm with `read`.
+The caller polls that file; a chat answer alone is an empty transcript and
+counts as a failed run.
+
 Exactly three blocks, in this order, nothing after the STATUS line:
 
     ## Findings        numbered evidence lines, or "none"

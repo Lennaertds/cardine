@@ -1,30 +1,43 @@
 #!/usr/bin/env bash
 # cardine-review-pr.sh — one independent reviewer for one pull request.
 #
+#   bash packages/lab/cardine-review-pr.sh review <n> [--dry-run] [--wait SECS]
+#                                       # start a reviewer subagent, wait, judge, act
 #   bash packages/lab/cardine-review-pr.sh start <n> [--dry-run]   # request + wait + decide
 #   bash packages/lab/cardine-review-pr.sh wait <n> [--dry-run]    # wait again
-#   bash packages/lab/cardine-review-pr.sh <n> [--dry-run]         # run it inline
+#   bash packages/lab/cardine-review-pr.sh <n> [--dry-run]         # run it inline (host terminal)
 #   bash packages/lab/cardine-review-pr.sh setup                   # install the rules once
 #
-# THERE IS NO SEPARATE REVIEWER HARNESS. The reviewer is the normal `cardine`
-# profile — same cage, same tools, same writes — plus one file installed as its
-# AGENTS.md (prompts/cardine-reviewer.AGENTS.md): reviewer rules instead of dev
-# rules. Everything else is the repo's, not a second profile to keep in sync.
+# TWO WAYS TO RUN, ONE PROTOCOL:
+#   review  — an agent calls it. It writes the request and WAITS (a background
+#             job; it exits with the decision). The agent then delegates the
+#             request to a subagent with its own prompt, and the subagent writes
+#             tmp/review/pr<n>.transcript. Exit: 0 merged, 3 approved but not
+#             merged, 1 rejected, 2 failed — the agent never merges itself.
+#   <n>     — a host terminal with a writable ~/.dsh (the merge path that does
+#             not depend on a model). Reserved for the user and the scripts,
+#             never for the agent: the agent cannot boot dsh (EROFS on
+#             ~/.dsh/profiles).
+# Under both: the reviewer is a role, not a second harness — prompts/
+# pr-reviewer.md + one file installed as the profile's AGENTS.md
+# (prompts/cardine-reviewer.AGENTS.md). Same cage, same tools, same writes.
 #
 # How it starts: a sibling, not a child. The API key is in ~/.dsh/.env and dsh
 # reads it at boot; the cage masks that file, so nothing the agent spawns can
-# have it. So Zed starts the reviewer (agent_servers entry "DeepSeek Harness
-# (cardine-reviewer)" -> --profile cardine-reviewer + this repo's AGENTS.md),
-# and it boots like the agent's own server. No key is ever forwarded.
+# have it. A subagent spawned by the agent inherits the agent's model session,
+# so it needs no key either; user-space Zed siblings are the terminal-only path.
+# No key is ever forwarded.
 #
 # How they talk: two files in tmp/review/ (in the repo, gitignored, visible to
-# bash AND the read tool). `start` writes pr<n>.request and waits for
+# bash AND the file tools). `start` writes pr<n>.request and waits for
 # pr<n>.transcript, then gates and decides. Nothing else crosses.
 #
 # The reviewer never merges. review-decision.sh merges only on APPROVED + a
-# green host gate + no --dry-run.
+# green host gate + no --dry-run; the merge happens in `wait`, which is the
+# reviewer's caller (the caller's user for a subagent), not the reviewer.
 #
-# Exit status: 0 approved, 1 rejected, 2 setup or run failure.
+# Exit status: 0 merged, 3 approved but held (dry run or a red gate — read the
+#              Decision line), 1 rejected, 2 setup or run failure.
 set -euo pipefail
 
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -42,10 +55,10 @@ die() { printf 'cardine-review-pr: %s\n' "$*" >&2; exit 2; }
 # Two different things, do not merge them:
 #   - the REVIEWER runs inside cardine-bwrap, like the dev agent: same tools,
 #     same writes. It is a role, not a cage.
-#   - the RUNNER must be able to start it, which needs a writable ~/.dsh (the
-#     dsh boot writes cordis.yml there). A cage cannot do that, so `review`
-#     starts from your terminal and `request` hands the work to a sibling
-#     started by Zed.
+#   - only the INLINE `<n>` path boots dsh, which needs a writable ~/.dsh (the
+#     boot writes cordis.yml there). A cage cannot do that (measured
+#     EROFS ~/.dsh/profiles/.../cordis.yml), so the agent uses `review` +
+#     `wait` and the terminal uses `<n>`.
 # An uncaged reviewer was tried (danger-full-access, 2026-12-11) to get around
 # the second, and it is exactly the wrong trade: the reviewer would read
 # ~/.dsh/.env and every secret. The cage is the point, not the obstacle.
@@ -55,6 +68,19 @@ reviewer_ready() {
         die "cannot write $dir — run the reviewer from the host (the cage mounts ~/.dsh read-only)"
     fi
     command -v gh >/dev/null 2>&1 || die "gh not on PATH — the reviewer cannot read the PR"
+}
+
+# The non-booting path needs the installed rules to be current (a stale
+# AGENTS.md makes the subagent read the dev rules). Written into the install in
+# a worktree; the setup hint assumes the main checkout.
+installed_ready() {
+    local dir="${DSH_HOME:-$HOME/.dsh}/profiles/${PROFILE_NAME}"
+    [[ -f "$PROFILE_INSTRUCTIONS" ]] || die "reviewer prompt missing: $PROFILE_INSTRUCTIONS"
+    command -v gh >/dev/null 2>&1 || die "gh not on PATH — the runner could not read or act on the PR"
+    # A stale install is the silent failure: the reviewer silently falls back
+    # to the dev AGENTS.md. Compare, do not guess.
+    cmp -s "$PROFILE_INSTRUCTIONS" "$dir/AGENTS.md" 2>/dev/null \
+        || die "reviewer AGENTS.md missing or stale — run from your terminal: bash ${REPO_ROOT}/packages/lab/cardine-review-pr.sh setup"
 }
 
 setup() {
@@ -91,12 +117,11 @@ run_review() {
         esac
     done
     [[ -f "$PROMPT" ]] || die "reviewer prompt missing: $PROMPT"
-    reviewer_ready
     local dir="${DSH_HOME:-$HOME/.dsh}/profiles/${PROFILE_NAME}"
-    # A stale install is the silent failure: the reviewer silently falls back
-    # to the dev AGENTS.md. Compare, do not guess.
-    cmp -s "$PROFILE_INSTRUCTIONS" "$dir/AGENTS.md" 2>/dev/null \
-        || die "reviewer AGENTS.md missing or stale — run: $0 setup"
+    installed_ready
+    # Booting dsh writes cordis.yml into the profile dir: only reachable from
+    # the host. Say so before the EROFS stack trace does.
+    [[ -w "$dir" ]] || die "cannot boot dsh from here ($dir is read-only) — the agent path is: $0 review $pr (empty transcript) started as a background job"
 
     local base task
     base="$(pr_base "$pr")"
@@ -118,13 +143,9 @@ run_review() {
     # (measured 2026-12-11: "truncated":true on the PR diff). The gate counts
     # tool calls from the `tool_call` card by default, not from that stream.
     #
-    # The key is NOT forwarded, deliberately. The reviewer is a *sibling*:
-    # `dsh --profile cardine-reviewer` started by Zed boots once, the same
-    # way the agent's own server did, and reads ~/.dsh/.env itself. Nothing
-    # in this script ever holds or passes the key, and the cage never needs to.
-    # A caller that has no key (a plain terminal) uses the sibling instead:
-    #   `request` writes the task file, the Zed entry runs the reviewer, and
-    #   `from-transcript` judges what it wrote. See the "Two ways to run" note.
+    # The key is NOT forwarded, deliberately: dsh boots from the host
+    # environment and reads ~/.dsh/.env itself. Nothing in this script ever
+    # holds or passes the key. This path is terminal-only (see reviewer_ready).
     out="$(cd "$REPO_ROOT" && dsh --profile "$PROFILE_NAME" \
         --patch "$shared" - <<<"$task" 2>&1)" || rc=$?
     ended="$(date +%s)"
@@ -193,7 +214,8 @@ run_review() {
     fi
     case "$status" in
         STATUS:\ MERGED*|STATUS:\ APPROVED*)
-            if [[ "$line" == merge\ real\ * ]]; then
+            # A merge was attempted above; only its result counts.
+            if [[ "$line" == merge\ real\ * && "$merge_rc" -eq 0 ]]; then
                 notify "$notify" "PR #${pr} merged" "${status#*| }"
                 return 0
             fi
@@ -255,15 +277,17 @@ pr_base() {
 }
 
 # One task text for both ways to run: the direct `dsh` call here, and the
-# request file a sibling picks up. If these ever differ, the two paths review
-# different things.
+# request file a subagent (or the terminal's Zed sibling) picks up. If these
+# ever differ, the two paths review different things. The transcript path is in
+# the task itself: the reviewer must write its answer, not print it.
 build_task() {
-    local pr="$1" base="$2" dry="$3" task
+    local pr="$1" base="$2" dry="$3" transcript="${4:-}" task
     task="$(cat "$PROMPT")
 
 PR number: ${pr}
 Repository: ${REPO_ROOT} (origin: $(git -C "$REPO_ROOT" remote get-url origin))
 Base branch: ${base}"
+    [[ -n "$transcript" ]] && task+=$'\n'"Write your whole answer (all three blocks) to: ${transcript}"
     if [[ "$dry" -eq 1 ]]; then
         task+=$'\n\nDRY RUN: inspect only. Answer STATUS: APPROVED or STATUS: REJECTED.'
     fi
@@ -280,13 +304,13 @@ request_dir() {
     printf '%s\n' "$d"
 }
 
-# The sibling protocol, one file per request, no IPC and no steering:
-#   <dir>/pr<n>.request   the exact task text (what a headless run would get)
-#   <dir>/pr<n>.transcript what the reviewer printed — the sibling's answer
-# Neither side holds the other's key: the reviewer boots with ~/.dsh/.env, and
-# this side never reads it.
+# The protocol, one file per request, no IPC and no steering:
+#   <dir>/pr<n>.request    the exact task text (what a headless run would get)
+#   <dir>/pr<n>.transcript the reviewer's answer — written, not printed
+#   <dir>/pr<n>.phase      the caller's step, so the caller can be pointed at it
+# Nothing in the files is secret: no side ever holds a key.
 cmd_request() {
-    local pr="${1:?PR number required}" dry=0
+    local pr="${1:?PR number required}" dry=0 phase="reviewer"
     shift
     for arg in "$@"; do
         case "$arg" in
@@ -295,16 +319,20 @@ cmd_request() {
         esac
     done
     [[ "$pr" =~ ^[0-9]+$ ]] || die "PR number must be numeric, got '$pr'"
-    local base task dir
+    local base task dir transcript
     base="$(pr_base "$pr")"
-    task="$(build_task "$pr" "$base" "$dry")"
     dir="$(request_dir)"
+    transcript="$dir/pr${pr}.transcript"
+    task="$(build_task "$pr" "$base" "$dry" "$transcript")"
     printf '%s\n' "$task" >"$dir/pr${pr}.request"
+    printf '%s\n' "$phase" >"$dir/pr${pr}.phase"
     rm -f "$dir/pr${pr}.transcript"
     say "request: $dir/pr${pr}.request"
-    say "next: in Zed, agent 'DeepSeek Harness (cardine-reviewer)': read that file,"
-    say "      do what it says, and write your whole answer to $dir/pr${pr}.transcript"
-    say "then: bash $0 wait $pr   (or $0 start $pr, which does request + wait)"
+    if [[ "$phase" == reviewer ]]; then
+        say "next: hand that file to a reviewer subagent — subagent(prompt: \"Read $dir/pr${pr}.request and do exactly what it says. Write your entire answer to $transcript.\") — then run: bash $0 wait $pr"
+    else
+        say "next: the caller is waiting on $transcript; it judges and acts when the file lands"
+    fi
 }
 
 # Wait for the sibling to write its answer. Polling a file is all there is to
@@ -312,7 +340,7 @@ cmd_request() {
 # a forgotten thread does not hang the caller forever; re-running `wait` picks
 # the answer up whenever it lands.
 cmd_wait() {
-    local pr="${1:?PR number required}"
+    local pr="${1:?PR number required}" phase=""
     shift
     local timeout=900
     if [[ "${1:-}" =~ ^[0-9]+$ ]]; then timeout="$1"; shift; fi
@@ -324,17 +352,28 @@ cmd_wait() {
         esac
     done
     [[ "$pr" =~ ^[0-9]+$ ]] || die "PR number must be numeric, got '$pr'"
+    installed_ready
     local dir t
     dir="$(request_dir)"
+    # The phase says whose turn it is, for anyone who finds the files later.
+    if [[ -f "$dir/pr${pr}.phase" ]]; then
+        phase="$(head -1 "$dir/pr${pr}.phase")"
+    fi
+    [[ -n "$phase" ]] || phase="reviewer"
     [[ -s "$dir/pr${pr}.request" ]] || die "no request for PR #$pr — run: $0 start $pr"
     if [[ ! -s "$dir/pr${pr}.transcript" ]]; then
+        local prompt="it has not started yet — hand $dir/pr${pr}.request to a reviewer subagent"
+        if [[ "$phase" != reviewer ]]; then
+            prompt="the reviewer subagent is writing ${dir}/pr${pr}.transcript; wait for that message"
+        fi
+        [[ "$timeout" -eq 0 ]] && die "not judging yet: $prompt"
         say "waiting up to ${timeout}s for $dir/pr${pr}.transcript …"
         for ((t = 0; t < timeout; t += 3)); do
             [[ -s "$dir/pr${pr}.transcript" ]] && break
             sleep 3
         done
     fi
-    [[ -s "$dir/pr${pr}.transcript" ]] || die "no answer after ${timeout}s — start the reviewer in Zed ('DeepSeek Harness (cardine-reviewer)') and re-run: $0 wait $pr"
+    [[ -s "$dir/pr${pr}.transcript" ]] || die "no answer after ${timeout}s — $prompt, then re-run: $0 wait $pr"
     if [[ "$dry" -eq 1 ]]; then
         cmd_from_transcript "$pr" --dry-run
     else
@@ -342,16 +381,22 @@ cmd_wait() {
     fi
 }
 
-# One command from the agent's side: write the request, wait, judge.
+# The agent's one command: write the request, wait, judge, act. Prints the
+# Decision block. It runs as a background job because it waits; the empty
+# transcript right after start means "start a reviewer subagent now".
 cmd_start() {
     local pr="${1:?PR number required}"
     shift
-    local dry=()
+    local timeout="${CARDINE_REVIEW_TIMEOUT:-900}" dry=()
     for arg in "$@"; do
-        [[ "$arg" == --dry-run ]] && dry=(--dry-run)
+        case "$arg" in
+            --dry-run) dry=(--dry-run) ;;
+            --wait=*) timeout="${arg#--wait=}" ;;
+            *) die "unknown option '$arg'" ;;
+        esac
     done
-    cmd_request "$pr" "${dry[@]}"
-    cmd_wait "$pr" "${CARDINE_REVIEW_TIMEOUT:-900}" "${dry[@]}"
+    cmd_request "$pr" "${dry[@]}" --phase=reviewer
+    cmd_wait "$pr" "$timeout" "${dry[@]}"
 }
 
 # Judge a transcript produced anywhere (normally by the sibling) and act on it.
@@ -385,11 +430,31 @@ cmd_from_transcript() {
     } >>"$log_path"
     say "${final_status:-STATUS: (none)}"
     say "decision: $line"
-    # This path judges, it does not merge: the merge is a separate, visible
-    # step by someone who can see the Decision block.
-    [[ "$line" == merge\ real\ * ]] && say "next: gh pr merge $pr --squash --delete-branch"
-    [[ "$final_status" == REJECTED ]] && return 1
-    return 0
+    # The runner decides: merge real (APPROVED + host gate green + not
+    # --dry-run) is the only line this script acts on, and the reviewer's
+    # caller — the agent, a user of its subagent — is what runs it.
+    if [[ "$line" == merge\ real\ * ]]; then
+        local merge_rc=0
+        gh pr merge "$pr" --squash --delete-branch >/dev/null 2>&1 || merge_rc=$?
+        printf -- '- **Merge:** %s\n' "$([[ "$merge_rc" -eq 0 ]] && echo 'done (--squash --delete-branch)' || echo "FAILED, exit $merge_rc")" >>"$log_path"
+        if [[ "$merge_rc" -ne 0 ]]; then
+            say "merge: FAILED, exit $merge_rc — see the Decision block"
+            return 2
+        fi
+        say "merged: PR #$pr (--squash --delete-branch)"
+        return 0
+    fi
+    if [[ "$final_status" == REJECTED ]]; then
+        local body
+        body="$(sed -n '/^## Findings/,/^## Evidence/p' <<<"$out" | sed '${/^## Evidence$/d;}')"
+        [[ -n "$body" ]] || body="$(sed -n '/^## Findings/,/^STATUS:/p' <<<"$out")"
+        gh pr comment "$pr" --body "${body:-Reviewer rejected without a findings block; see docs/work/reviews.}" >/dev/null 2>&1 || true
+        printf -- '- **PR comment:** %s\n' 'posted (findings)' >>"$log_path"
+        return 1
+    fi
+    # Approved but held: dry run, or a gate red for reasons the reviewer did not
+    # name. Neither is a rejection, so neither exits 1.
+    return 3
 }
 
 case "${1:-}" in
@@ -397,9 +462,10 @@ case "${1:-}" in
     request) shift; cmd_request "$@" ;;
     wait) shift; cmd_wait "$@" ;;
     start) shift; cmd_start "$@" ;;
+    review) shift; cmd_start "$@" ;;
     from-transcript) shift; cmd_from_transcript "$@" ;;
     ""|-h|--help|help)
-        sed -n '2,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+        sed -n '2,30p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
         exit 0
         ;;
     *) run_review "$@" ;;
