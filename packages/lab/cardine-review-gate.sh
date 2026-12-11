@@ -21,8 +21,10 @@
 #      stated as such; the reviewer's own claim stays beside it, never merged.
 #   3. **Duration and counts**, so a suspiciously fast APPROVED is visible.
 #
-# Exit 0 when the evidence supports an automatic merge, 1 when it does not.
-# It never merges anything; the caller does, as a separate explicit step.
+# Exit 0 when the host checks passed, including a clean REJECTED.
+# Exit 1 when make check or the transcript structure failed.
+# "Auto-merge allowed" in the log is a yes only for APPROVED or MERGED with
+# no reasons. The exit code does not use that flag. The caller merges.
 set -euo pipefail
 
 if [[ "${1:-}" == "--self-test" ]]; then
@@ -46,6 +48,20 @@ EOF
     rc=$?
     set -e
     [[ "$rc" -ne 0 ]] || { echo "cardine-review-gate: invented evidence was accepted" >&2; exit 1; }
+    cat >"$dir/pr.transcript" <<'EOF'
+## Findings
+none
+## Evidence
+- packages/lab/llm-gateway-daemon — read
+- gate-ffffffffffffffff
+STATUS: APPROVED | wrong token
+EOF
+    : >"$dir/log.md"
+    set +e
+    CARDINE_GATE_SKIP_MAKE=1 bash "$0" 0 "$dir/log.md" - "$dir/pr.transcript" --mode auto >/dev/null
+    rc=$?
+    set -e
+    [[ "$rc" -ne 0 ]] || { echo "cardine-review-gate: a different token was accepted" >&2; exit 1; }
     cat >"$dir/pr.transcript" <<'EOF'
 ## Findings
 1. packages/lab/llm-gateway-daemon:1 — ok

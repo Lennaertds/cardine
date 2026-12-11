@@ -219,11 +219,13 @@ not from tool calls.
 
 New gate mode: when the source is an automated (API) review, check:
 
-1. **Prompt included the diff?** The `tmp/review/pr<n>.request` file is written
-   by `build_task`, which includes the PR number and base branch. The `auto`
-   verb appends the actual `gh pr diff` output and `make check` output before
-   sending to the gateway. The gate verifies that the transcript file has proper
-   three-block structure (`## Findings`, `## Evidence`, `STATUS:`).
+1. **Prompt included the diff?** `auto` writes `tmp/review/pr<n>.request` once.
+   That file is a new prompt: automated instructions, `PR number:`, `Base branch:`,
+   a one-run token, and `gh pr diff`. It does not include `prompts/pr-reviewer.md`
+   or `make check` output. The sibling prompt assumes a shell, and telling this
+   reviewer that a missing command is a rejection made every fresh call fail.
+   The gate checks `## Findings`, `## Evidence`, `STATUS:`, one diff path cited
+   in Evidence, and that same token.
 2. **Host `make check`** — already runs, unchanged.
 3. **No error events** — unchanged.
 
@@ -231,9 +233,9 @@ The gate gets a new flag `--mode auto` that switches to prompt-content validatio
 instead of tool-call counting. When `--mode auto` is passed:
 
 - Tool-call count check is skipped (it is 0 by design).
-- Instead: verify that `## Findings`, `## Evidence`, `STATUS:` exist in the
-  transcript, and that the Evidence block contains at least one reference to
-  the PR diff or a `make check` result.
+- Instead: verify that `## Findings`, `## Evidence`, and `STATUS:` exist, that
+  Evidence names at least one path from the diff, and that Evidence repeats
+  this run's gate token.
 - This is weaker than checking tool calls, but is bounded by the host gate
   (`make check`) and the Decision function: a hallucinated APPROVED still
   needs a green `make check` to merge.
@@ -247,17 +249,16 @@ No changes. The pure function already handles all verdicts and gate exits.
 ```
 1. Agent commits, creates PR with `gh pr create`
 2. Agent runs: cardine-review-pr.sh auto <n> [--dry-run]
-   a. Writes tmp/review/pr<n>.request
-   b. Reads PR diff: gh pr diff <n>
+   a. Reads the PR diff: gh pr diff <n>
+   b. Writes tmp/review/pr<n>.request once, with the new prompt
    c. The gate runs `make check` after the verdict. The prompt does not include it.
-   d. Builds prompt:
-      [pr-reviewer.md content]
+   d. Builds a new prompt (not pr-reviewer.md, no earlier transcript):
+      automated instructions, this run's gate token
       PR number: <n>
       Repository: <path>
       Base branch: <base>
       ## PR diff
       <gh pr diff output>
-      DRY RUN: inspect only. Answer STATUS: APPROVED or STATUS: REJECTED.
    e. Sends prompt to llm-gateway.sock via curl
    f. Writes response to tmp/review/pr<n>.transcript
    g. Runs gate with --mode auto
@@ -293,7 +294,7 @@ No changes. The pure function already handles all verdicts and gate exits.
 | Socket hijacking | The socket lives at `~/.dsh/run/llm-gateway.sock`. The cage mounts it read-only. A process outside the cage could connect, but that process is on the host and could read `~/.dsh/.env` anyway. |
 | Agent sends huge prompts | The daemon rejects prompts longer than `MAX_PROMPT_LENGTH` (200k chars, default). |
 | Daemon logs the key | The daemon logs nothing containing `Authorization`, `Bearer`, or the value of the key. Only `connection from <pid>`, `response: <N> bytes`. |
-| Agent uses the gateway for non-review purposes | A prompt must contain `PR number:`, `Base branch:` and `## PR diff`, and the evidence must repeat a one-run token that `auto` puts in that prompt. At most 8 successful reviews per hour. This is a shape check plus the host `make check`. It does not prove the model inspected every line. |
+| Agent uses the gateway for non-review purposes | The daemon accepts a prompt only when it contains `PR number:`, `Base branch:` and `## PR diff`, and it refuses known secret shapes. At most 8 successful calls per hour. `auto` puts a new token in that same prompt and tells the model to copy it into Evidence, so the gate can bind the transcript to this request. The token is not a secret. This is a shape check plus the host `make check`. It does not prove the model inspected every line. |
 
 ## No-changes
 
@@ -348,10 +349,10 @@ No changes. The pure function already handles all verdicts and gate exits.
 | Issue | Cause | Fix |
 |-------|-------|-----|
 | Socket file disappears while systemd still says active | The `EXIT` trap ran for every invocation, including `--status` and `--handle`, and unlinked the socket. `ss` still showed the path; `ls` did not. | The trap is installed only in `start_daemon`. `--status` reports "process up but socket missing" when the file is gone. |
-| `curl --unix-socket` gets no JSON | The listener read one raw `recv` and wrote raw JSON back. curl speaks HTTP. | The Python listener reads `Content-Length`, passes the body to `--handle`, and answers with an HTTP response. |
-| Every request fails with an unbound `API_KEY` | `--handle` is a new process. The parent sourced `~/.dsh/.env` and did not export the key. | `--handle` calls `load_key` itself. The key stays on the host; it is not an argument. |
-| Handler returns nothing (`{"error":"empty handler response"}`) | `read` returns 1 on a JSON body that has no trailing newline, so the loop never keeps the line. | `--handle` uses `cat`. |
-| Auto gate always blocks with "request missing PR diff" | `build_task` writes the request file. The diff is added only in the prompt sent to the model. | `auto` overwrites the request file with the full prompt before the call. |
+| `curl --unix-socket` gets no JSON | The listener read one raw `recv` and wrote raw JSON back. curl speaks HTTP. | The Python listener reads `Content-Length` and answers with an HTTP response. |
+| Every request fails with an unbound `API_KEY` | `--handle` was a new process. The parent read `~/.dsh/.env` and did not export the key. | There is no `--handle`. The Python listener reads the key from the env file. The bash parent does not load it. |
+| Handler returns nothing (`{"error":"empty handler response"}`) | `read` returns 1 on a JSON body that has no trailing newline, so the loop never keeps the line. | There is no handler process. The Python listener parses the body. |
+| Auto gate always blocks with "request missing PR diff" | `build_task` writes the request file. The diff is added only in the prompt sent to the model. | `auto` writes the request file once, and that write is the full prompt including the diff. |
 | `nc: invalid option -- 'e'` | Debian's nc lists `-e` and rejects it. | The listener is Python only. |
 | Socket not visible inside an existing cage | bwrap binds the socket only at cage startup. | Restart the dsh session after the daemon is up. The service starts at login, so this is a one-time issue. |
 | Dry-run log makes `make links` red | The log quoted the PR diff inside a ` ``` ` fence. The diff contains its own fences, which close the log's fence, and the diff's relative links are then dead. | The log stores the task and the transcript, each in a fence longer than any backtick line inside. The diff stays in `tmp/review/`. |

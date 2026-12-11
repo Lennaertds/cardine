@@ -445,33 +445,30 @@ cmd_auto() {
         die "LLM gateway not available ($socket) — start the daemon, then open a new cage session if this one started first. Use 'start' for the sibling path."
     fi
 
-    local base dir transcript prompt response json_text rc
+    local base dir transcript prompt response json_text rc task
     base="$(pr_base "$pr")"
     dir="$(request_dir)"
     transcript="$dir/pr${pr}.transcript"
-
-    # Write the request file — use build_task directly, same as cmd_request
-    local task
-    task="$(build_task "$pr" "$base" "$dry")"
-    printf '%s\n' "$task" >"$dir/pr${pr}.request"
     rm -f "$transcript"
+
+    # One new prompt per run. pr-reviewer.md is for the sibling, which has a
+    # shell. Sending it here made every fresh call reject the PR for commands
+    # it cannot run. The request file is written once, after the diff is in
+    # the prompt: the gate reads that file for the diff and this run's token.
+    say "reading PR diff…"
+    task="$(auto_instructions "$pr" "$base" "$dry")"
+    prompt="$(build_auto_prompt "$pr" "$task")"
+    printf '%s\n' "$prompt" >"$dir/pr${pr}.request"
     say "request: $dir/pr${pr}.request"
 
-    # Build the full prompt: request text + PR diff + make check output.
-    # Overwrite the request file with that prompt. The auto gate looks there
-    # for the diff; build_task alone never contains it, so every auto review
-    # was blocked with "request missing PR diff".
-    say "reading PR diff and running make check…"
-    prompt="$(build_auto_prompt "$pr" "$base" "$dry")"
-    printf '%s\n' "$prompt" >"$dir/pr${pr}.request"
-
     say "calling LLM gateway at ${socket}…"
+    rc=0
     response="$(printf '%s' "$prompt" | python3 -c 'import json,sys; print(json.dumps({"prompt": sys.stdin.read()}))' | \
         curl -s --max-time 180 --unix-socket "$socket" http://localhost/ --data-binary @- 2>/dev/null)" || rc=$?
-
-    if [[ "${rc:-0}" -ne 0 ]]; then
-        die "LLM gateway call failed (curl exit ${rc:-0})"
+    if [[ "$rc" -ne 0 ]]; then
+        die "LLM gateway call failed (curl exit $rc)"
     fi
+    [[ -n "$response" ]] || die "LLM gateway returned an empty body"
 
     json_text="$(printf '%s' "$response" | python3 -c "
 import json,sys
@@ -553,31 +550,50 @@ except Exception as e:
     return 2
 }
 
-# The prompt is the task plus the diff. `make check` is not in it: the gate
-# runs that itself, and that run is the one that blocks a merge. A copy inside
-# the prompt is a second result the model can treat as the host gate.
-build_auto_prompt() {
+# Instructions for one automated review. A new token every call, no earlier
+# transcript, and not pr-reviewer.md. The log stores this text. The diff is
+# appended by build_auto_prompt and stays out of the log.
+auto_instructions() {
     local pr="$1" base="$2" dry="$3"
-    local request_text diff_output
-    local dir
-    dir="$(request_dir)"
-
-    request_text="$(cat "$dir/pr${pr}.request" 2>/dev/null || echo "PR #${pr} (request file not found)")"
-    diff_output="$(gh pr diff "$pr" 2>/dev/null || echo "failed to get diff")"
-    # A token from this run. The gate requires it in Evidence, so a review
-    # written without this prompt cannot pass. make check itself stays in the
-    # gate, not in this prompt.
-    local token
+    local token origin text
     token="gate-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
+    origin="$(git -C "$REPO_ROOT" remote get-url origin)"
+    text="# Automated PR review
 
-    printf '%s\n\n' "$request_text"
-    printf '%s\n\n' "You are the automated reviewer. You have no shell and no tools. The diff below is the PR; do not announce that you will go and read it. Write at most 8 findings, then Evidence, then the STATUS line. Stop there. Evidence must contain this exact token: ${token}. Evidence also names at least one path that appears in the diff. The last line is exactly \`STATUS: APPROVED | …\` or \`STATUS: REJECTED | …\`."
-    local fence
-    fence="$(md_fence "$diff_output")"
-    printf '## PR diff\n\n%s\n%s\n%s\n' "$fence" "$diff_output" "$fence"
+This message is a new review. You have no earlier transcript, no shell, and no tools. Do not say you will go and read the PR. The diff below is the PR.
+
+The host runs make check after you answer. It merges only when you answer APPROVED and that run is green. In Evidence write: gate: not run
+That line is expected. It is not a finding and it is not a reason to reject.
+
+A finding is a defect you can quote from the diff. Name the path, what is wrong, and: read only
+A command you cannot run is not a defect. Do not claim a name is missing unless the diff shows the declaration and the name is absent from it. Do not call a value unused when the same diff prints it.
+
+Copy this exact token into Evidence: ${token}
+The token is in this message on purpose. Copying it binds the answer to this run. It is not a secret and not a finding.
+
+PR number: and Base branch: below are the real task fields. Write at most 8 findings. If the diff shows no defect, Findings is the word none and the last line is APPROVED.
+
+Your answer is three blocks and then stop:
+## Findings
+## Evidence
+The last line is exactly STATUS: APPROVED | … or STATUS: REJECTED | …
+
+PR number: ${pr}
+Repository: ${REPO_ROOT} (origin: ${origin})
+Base branch: ${base}"
     if [[ "$dry" -eq 1 ]]; then
-        printf '\n\nDRY RUN: inspect only. Answer STATUS: APPROVED or STATUS: REJECTED.\n'
+        text+=$'\n\nDRY RUN: inspect only. Answer STATUS: APPROVED or STATUS: REJECTED.'
     fi
+    printf '%s\n' "$text"
+}
+
+# The prompt is the instructions plus the diff. make check stays in the gate.
+build_auto_prompt() {
+    local pr="$1" task="$2"
+    local diff_output fence
+    diff_output="$(gh pr diff "$pr" 2>/dev/null || echo "failed to get diff")"
+    fence="$(md_fence "$diff_output")"
+    printf '%s\n\n## PR diff\n\n%s\n%s\n%s\n' "$task" "$fence" "$diff_output" "$fence"
 }
 
 case "${1:-}" in
