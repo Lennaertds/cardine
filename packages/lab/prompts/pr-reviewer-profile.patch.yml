@@ -33,5 +33,7 @@
 - id: tool-goal
   disabled: true
 
-# The repo's policy is already in AGENTS.md; the headless profile has no
-# system prompt service for a separate file, so the role is carried by the task.
+# The role's rules are NOT the repo's AGENTS.md: `cardine-review-pr.sh setup`
+# installs prompts/cardine-reviewer.AGENTS.md as the profile's own AGENTS.md,
+# which the instruction chain loads as user-global — broader than the project
+# file, so the repo's dev rules never reach the reviewer.

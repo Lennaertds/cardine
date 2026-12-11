@@ -46,6 +46,14 @@ archive_link = re.compile(r'\[[^\]]*\]\([^)]*bron/[^)]*\)|\([^)]*bron/[^)]*\)')
 exts = {'.md', '.sh', '.js', '.py', '.yml', '.yaml', '.mk', '.toml'}
 skip = {'.git', 'node_modules', 'tmp', 'bron', '_bootstrap', 'logs'}
 skipf = {'LANGUAGE-MIGRATION.md', 'CHANGELOG.md'}
+
+def is_transcript(p):
+    """A review log: the exact header cardine-review-pr.sh writes."""
+    try:
+        with open(p, encoding='utf-8', errors='replace') as fh:
+            return any(line.startswith('# Review of PR #') for _, line in zip(range(4), fh))
+    except OSError:
+        return False
 # Paths that .gitignore keeps out of git: feed dumps, per-machine local.mk
 # profile extras and the per-week digest scratch dir (.w48/, kept as a backup
 # copy of the Dutch bronnen.md before a promote) are generated or local, never
@@ -61,6 +69,12 @@ for dirpath, dirnames, files in os.walk(root):
     rel = os.path.relpath(dirpath, root).replace(os.sep, '/')
     if rel in skip_rel or any(rel.startswith(r + '/') for r in skip_rel):
         dirnames[:] = []
+        continue
+    # A transcript is a quote, not authored text — but only in its own folder.
+    # A review log copied or misplaced anywhere else (git checkout switches
+    # branches in a fresh host run) was failing `make check` from a file nobody
+    # edits, and a red gate blocks every merge. The header says so out loud.
+    if any(f.endswith('.md') and is_transcript(os.path.join(dirpath, f)) for f in files):
         continue
     dirnames[:] = sorted(d for d in dirnames if d not in skip)
     for f in sorted(files):
