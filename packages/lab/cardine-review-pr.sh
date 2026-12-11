@@ -557,8 +557,10 @@ build_auto_prompt() {
     diff_output="$(gh pr diff "$pr" 2>/dev/null || echo "failed to get diff")"
 
     printf '%s\n\n' "$request_text"
-    printf '%s\n\n' "You are the automated reviewer. You have no shell and no tools. The diff below is the PR; do not announce that you will go and read it. Write at most 8 findings, then Evidence, then the STATUS line. Stop there. Every finding names a path that appears in the diff, and the Evidence block repeats those paths. The last line is exactly \`STATUS: APPROVED | …\` or \`STATUS: REJECTED | …\`."
-    printf '## PR diff\n\n```\n%s\n```\n' "$diff_output"
+    printf '%s\n\n' "You are the automated reviewer. You have no shell and no tools. The diff below is the PR; do not announce that you will go and read it. Write at most 8 findings, then Evidence, then the STATUS line. Stop there. Evidence names at least one path that appears in the diff. A review with no findings still names one path it read. The last line is exactly \`STATUS: APPROVED | …\` or \`STATUS: REJECTED | …\`."
+    local fence
+    fence="$(md_fence "$diff_output")"
+    printf '## PR diff\n\n%s\n%s\n%s\n' "$fence" "$diff_output" "$fence"
     if [[ "$dry" -eq 1 ]]; then
         printf '\n\nDRY RUN: inspect only. Answer STATUS: APPROVED or STATUS: REJECTED.\n'
     fi

@@ -12,10 +12,9 @@
 ## Status
 
 - **Branch:** `feat/llm-gateway-daemon` (PR #15)
-- **State:** implemented. Measured 2026-12-11 17:13Z: `auto 15 --dry-run` got a
-  real `REJECTED` back and `make check` was green. The round after that
-  narrows the socket to review tasks, rate-limits it, and tests both in
-  `make check`.
+- **State:** the checks that ship are `make review-auto-check` (rate limit,
+  secret refusal, one cited diff path). A live model review is a separate
+  run of `auto <n>` and is not claimed here.
 - **What this replaces:** the manual Zed-sibling reviewer path for automated
   reviews. The sibling path stays as a fallback for humans.
 

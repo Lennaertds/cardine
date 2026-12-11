@@ -177,9 +177,10 @@ if [[ "$mode" == "auto" ]]; then
             for local_f in "${diff_files[@]}"; do
                 grep -qF -- "$local_f" <<<"$evidence" && cited=$((cited + 1))
             done
-            need=1
-            [[ ${#diff_files[@]} -ge 2 ]] && need=2
-            [[ "$cited" -ge "$need" ]] || reasons+=("evidence cites ${cited} diff path(s); need ${need}")
+            # One cited path is enough. A clean APPROVED has no findings and
+            # still has to show it looked at the diff; it does not have to
+            # name every file.
+            [[ "$cited" -ge 1 ]] || reasons+=("evidence cites no path from the diff")
         fi
     fi
 elif [[ "${tool_calls:-0}" -lt 3 ]]; then

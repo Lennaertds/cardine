@@ -447,6 +447,9 @@ if [[ -n "${CARDINE_BWRAP_PROFILE:-}" ]]; then
   # A plain ro bind is the honest surface: gh reads a login if there is one
   # and cannot plant or rewrite one from the cage.
   [[ -f "${HOME_DIR}/.config/gh/hosts.yml" ]] && ro_binds+=("${HOME_DIR}/.config/gh/hosts.yml" "${HOME_DIR}/.config/gh/hosts.yml")
+  # LLM gateway socket. This block runs only for CARDINE_BWRAP_PROFILE=cardine
+  # (the check is above: any other value exits). The reviewer sibling is not
+  # a second profile value here.
   # LLM gateway socket — the only way the agent calls the model with the key.
   # The daemon runs on the host; the cage gets a read-only bind of the socket,
   # exactly like docker.sock and ssh-agent.sock. The key never enters the cage.

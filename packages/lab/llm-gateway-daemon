@@ -77,6 +77,9 @@ cleanup() {
         kill "$LISTENER_PID" 2>/dev/null || true
         wait "$LISTENER_PID" 2>/dev/null || true
     fi
+    if [[ -n "${KEY_FILE:-}" ]]; then
+        rm -f "$KEY_FILE"
+    fi
     if [[ -S "$SOCKET" ]]; then
         rm -f "$SOCKET" 2>/dev/null || true
         log INFO "socket removed: $SOCKET"
@@ -238,13 +241,14 @@ def reject_reason(prompt):
         return "prompt contains a secret; it was not sent to the API"
     if "PR number:" not in prompt or "Base branch:" not in prompt or "## PR diff" not in prompt:
         return "prompt is not a review task"
+    return None
+
+
+def over_limit():
     now = time.time()
     while hits and now - hits[0] > 3600:
         hits.pop(0)
-    if len(hits) >= MAX_PER_HOUR:
-        return "rate limit: %d reviews per hour" % MAX_PER_HOUR
-    hits.append(now)
-    return None
+    return len(hits) >= MAX_PER_HOUR
 
 
 def call_model(prompt):
@@ -301,12 +305,16 @@ while True:
             send_response(conn, b'{"error":"missing or invalid prompt field"}\n', http)
             continue
         reason = reject_reason(prompt)
+        if reason is None and over_limit():
+            reason = "rate limit: %d reviews per hour" % MAX_PER_HOUR
         if reason:
             print("rejected: %s" % reason, flush=True)
             send_response(conn, (json.dumps({"error": reason}) + "\n").encode("utf-8"), http)
             continue
         print("sending request (%d chars)" % len(prompt), flush=True)
         result = call_model(prompt)
+        if "text" in result:
+            hits.append(time.time())
         send_response(conn, (json.dumps(result) + "\n").encode("utf-8"), http)
     except (socket.timeout, OSError) as exc:
         print("connection error: %s" % exc, flush=True)
@@ -326,8 +334,10 @@ stop_daemon() {
             log INFO "stopping daemon (pid $pid)"
             kill "$pid" 2>/dev/null || true
             sleep 1
-            # Force kill if still running
-            kill -9 "$pid" 2>/dev/null || true
+            # Only SIGKILL the daemon. A recycled pid must not be killed.
+            if [[ -r "/proc/$pid/cmdline" ]] && tr '\0' ' ' <"/proc/$pid/cmdline" | grep -q 'llm-gateway-daemon'; then
+                kill -9 "$pid" 2>/dev/null || true
+            fi
         fi
         rm -f "$PIDFILE"
     fi
