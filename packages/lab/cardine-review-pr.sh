@@ -307,10 +307,10 @@ request_dir() {
 # The protocol, one file per request, no IPC and no steering:
 #   <dir>/pr<n>.request    the exact task text (what a headless run would get)
 #   <dir>/pr<n>.transcript the reviewer's answer — written, not printed
-#   <dir>/pr<n>.phase      the caller's step, so the caller can be pointed at it
+#   <dir>/pr<n>.waiting     present while the caller waits (${dir}/pr<n>.waiting)
 # Nothing in the files is secret: no side ever holds a key.
 cmd_request() {
-    local pr="${1:?PR number required}" dry=0 phase="reviewer"
+    local pr="${1:?PR number required}" dry=0
     shift
     for arg in "$@"; do
         case "$arg" in
@@ -325,13 +325,12 @@ cmd_request() {
     transcript="$dir/pr${pr}.transcript"
     task="$(build_task "$pr" "$base" "$dry" "$transcript")"
     printf '%s\n' "$task" >"$dir/pr${pr}.request"
-    printf '%s\n' "$phase" >"$dir/pr${pr}.phase"
     rm -f "$dir/pr${pr}.transcript"
     say "request: $dir/pr${pr}.request"
-    if [[ "$phase" == reviewer ]]; then
-        say "next: hand that file to a reviewer subagent — subagent(prompt: \"Read $dir/pr${pr}.request and do exactly what it says. Write your entire answer to $transcript.\") — then run: bash $0 wait $pr"
-    else
+    if [[ -e "$dir/pr${pr}.waiting" ]]; then
         say "next: the caller is waiting on $transcript; it judges and acts when the file lands"
+    else
+        say "next: hand that file to a reviewer subagent — subagent(prompt: \"Read $dir/pr${pr}.request and do exactly what it says. Write your entire answer to $transcript.\") — then run: bash $0 wait $pr"
     fi
 }
 
@@ -340,7 +339,7 @@ cmd_request() {
 # a forgotten thread does not hang the caller forever; re-running `wait` picks
 # the answer up whenever it lands.
 cmd_wait() {
-    local pr="${1:?PR number required}" phase=""
+    local pr="${1:?PR number required}"
     shift
     local timeout=900
     if [[ "${1:-}" =~ ^[0-9]+$ ]]; then timeout="$1"; shift; fi
@@ -355,17 +354,10 @@ cmd_wait() {
     installed_ready
     local dir t
     dir="$(request_dir)"
-    # The phase says whose turn it is, for anyone who finds the files later.
-    if [[ -f "$dir/pr${pr}.phase" ]]; then
-        phase="$(head -1 "$dir/pr${pr}.phase")"
-    fi
-    [[ -n "$phase" ]] || phase="reviewer"
+    touch "$dir/pr${pr}.waiting"
     [[ -s "$dir/pr${pr}.request" ]] || die "no request for PR #$pr — run: $0 start $pr"
     if [[ ! -s "$dir/pr${pr}.transcript" ]]; then
         local prompt="it has not started yet — hand $dir/pr${pr}.request to a reviewer subagent"
-        if [[ "$phase" != reviewer ]]; then
-            prompt="the reviewer subagent is writing ${dir}/pr${pr}.transcript; wait for that message"
-        fi
         [[ "$timeout" -eq 0 ]] && die "not judging yet: $prompt"
         say "waiting up to ${timeout}s for $dir/pr${pr}.transcript …"
         for ((t = 0; t < timeout; t += 3)); do
@@ -395,7 +387,7 @@ cmd_start() {
             *) die "unknown option '$arg'" ;;
         esac
     done
-    cmd_request "$pr" "${dry[@]}" --phase=reviewer
+    cmd_request "$pr" "${dry[@]}"
     cmd_wait "$pr" "$timeout" "${dry[@]}"
 }
 

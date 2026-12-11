@@ -126,8 +126,9 @@ judge) in Zed's `DeepSeek Harness (cardine-reviewer)` agent, which reads the
 request file itself. `cardine-review-pr.sh <n>` boots dsh inline; that needs a
 writable `~/.dsh`, so it is for the host terminal only — the cage gets `EROFS`.
 
-A waiting job leaves `tmp/review/pr<n>.phase` (`reviewer` or `caller`) next to the
-request, so anyone who finds the files knows whose turn it is.
+A waiting job leaves an empty `tmp/review/pr<n>.waiting` next to the request, so
+anyone who finds the files knows the caller — not the reviewer — is the one that
+will judge and act.
 
 ## Verdicts are proposals, never orders
 
