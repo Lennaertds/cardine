@@ -22,7 +22,9 @@
 
 - [ARCHITECTURE.md](architecture/ARCHITECTURE.md) — Containers, stack, dataflow, invariants, seams, hosting. Start here for "where is X". Not: PWA/auth catalogue → subsystems.
 - [security.md](architecture/security.md) — Personal data, secrets, auth principles, Strix. Extensions: `## Deliberately later`.
+- [agent-environment.md](architecture/agent-environment.md) — **Start here if you are new.** How this repo starts an agent, the three places its tools run, the `~/.dsh/.env` mask, how the key enters at boot and why a child agent cannot have it, and what you can and cannot touch.
 - [dsh-sandbox.md](architecture/dsh-sandbox.md) — The four gates between an agent's action and the host (Zed → dsh profile → policy/tools → cardine-bwrap), how to tell which layer refused, and the gates that prove it. Start here before changing a profile or the cage.
+- [reviewer.md](architecture/reviewer.md) — The independent reviewer: why it is a sibling and not a child, why the agent never sees the API key, exactly what it can and cannot read, and the non-negotiable "the reviewer stays in the cage".
 - [test_prompt.md](architecture/test_prompt.md) — Prompt to measure the Zed/DeepSeek cage in whichever repo is open.
 - [observability.md](architecture/observability.md) — Signals, LGTM, `make obs-*` (opt-in; only when the task mentions it).
 - [performance.md](architecture/performance.md) — Budgets, anti-patterns, `make bench` / `perf-check` (opt-in).

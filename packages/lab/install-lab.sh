@@ -31,10 +31,11 @@ REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 PROFILE_NAME="cardine"
 DISPLAY_NAME=""
 PROFILE_ROOT=""          # cardine only: workspaceRoot + PATH base
-# --wide: the "full" setup (ADR 0020). The profile lifts the upstream limits
-# (danger-full-access, approval ask) and the cage keeps the kernel boundary
-# (CARDINE_BWRAP_WIDE=1: $HOME rw, secrets read-only). They only make sense
-# together, which is what check-sandbox.sh now enforces.
+# --wide: the "full" setup (ADR 0020). The profile asks (approval ask, tools on)
+# and the cage does the widening (CARDINE_BWRAP_WIDE=1: $HOME rw, secrets
+# read-only). The sandbox mode stays workspace-write on purpose: the upstream
+# mode that skips the runner is banned here, and check-sandbox.sh fails if it
+# comes back.
 WIDE_PROFILE=0
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -506,15 +507,17 @@ mkdir -p "$DSH_PROFILE_DIR"
 # --profile cardine: one cage root at ~/Documents, workspace-write + never +
 # tools on. Never danger-full-access: the cage stays the runner, and the profile
 # mode adds the ro/rw mounts via CARDINE_BWRAP_PROFILE=cardine.
-# --wide (ADR 0020): danger-full-access + ask + file tools on. The profile alone
-# does not widen anything: cardine-bwrap needs CARDINE_BWRAP_WIDE=1 in the DSH
-# server env, which is what the Zed entry below sets.
+# --wide (ADR 0020): workspace-write + ask + file tools on, and the cage is
+# opened by CARDINE_BWRAP_WIDE=1 in the DSH server env (the Zed entry below
+# sets it). NOT `danger-full-access`: that mode bypasses the runner entirely,
+# so the cage stops being a boundary. `workspace-write` keeps cardine-bwrap as
+# the runner and the wide cage defines the surface — one cage, one switch.
 if [ "$CARDINE_PROFILE" = 1 ]; then
     SANDBOX_MODE="workspace-write"
     APPROVAL_POLICY="never"
     TOOL_WRITE="true"
 elif [ "$WIDE_PROFILE" = 1 ]; then
-    SANDBOX_MODE="danger-full-access"
+    SANDBOX_MODE="workspace-write"
     APPROVAL_POLICY="ask"
     TOOL_WRITE="true"
 else

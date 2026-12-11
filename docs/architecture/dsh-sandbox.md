@@ -2,6 +2,10 @@
 
 > **Role:** the mental model of the harness: who decides what an agent may read, write and run, in which order, and how to tell which layer refused. Read this before changing a profile or the cage.
 > **Not here:** what to do with a specific error ([sandbox-troubleshoot](../how-to/sandbox-troubleshoot.md)); installing DSH/Zed ([zed-dsh](../how-to/zed-dsh.md)); the decisions themselves ([0007](../decisions/0007-tool-approval-is-a-workspace-allowlist-and-the-shell-runs-under-bwrap.md), [0016](../decisions/0016-secrets-live-outside-the-repos-and-the-filesystem-tools-are-closed.md), [0017](../decisions/0017-the-agent-writes-in-the-cage-and-the-fs-write-tools-are-off.md), [0020](../decisions/0020-the-wide-profile-gets-a-wider-cage-and-read-open-secrets.md)).
+>
+> **The reviewer has its own copy of this model, with its own cage knobs and the
+> API-key rule:** [reviewer.md](reviewer.md). If a statement here and there
+> disagree, that file wins for the reviewer.
 
 ## The short version
 
@@ -35,7 +39,7 @@ Zed ─► dsh server ─► profile (policy) ─► tool ─► cardine-bwrap (
 - **The server name is the only "profile" Zed knows.** Several entries may share one `--profile`; the env makes them behave differently (`(full)` and `DeepSeek Harness` both run `acp`).
 - **Env is read at process spawn.** Editing settings does nothing to a running server: `pkill -f "bin/dsh"` and the next prompt spawns a fresh one.
 - `~/.config/zed/settings.json` is a **symlink** into `~/sync/dotfiles/`. Edit the dotfiles file.
-- `DSH_PERMISSION_MODE=danger-full-access` here is a **backdoor**: it is dsh's own "turn the sandbox off" switch, and `cardine-bwrap` deliberately unsets it. Never set it in a profile you care about.
+- **No sandbox mode in this repo leaves the cage.** `cardine-bwrap` unsets `DSH_PERMISSION_MODE`, `install-lab.sh` never writes `danger-full-access` (wide mode is `workspace-write` + `CARDINE_BWRAP_WIDE=1`), and `make check` fails if the generator asks for it. The cage is the only thing that widens.
 
 ## Layer 2 — dsh and the profile
 
@@ -60,12 +64,12 @@ Verified on 2026-11-29 against the installed `@deepseek-ai/dsh` (plugins live at
 
 | Knob | Accepted | Notes |
 |------|----------|-------|
-| `sandbox-policy.mode` | `read-only`, `workspace-write`, `danger-full-access` | `danger-full-access` makes dsh **skip the runner**, so the cage is gone, not wider. |
-| `approval.policy` | `ask`, `never` | **There is no `auto`.** `auto` is a *preset* in `dsh-permission-presets` (`danger-full-access` + `ask` routed through a reviewer). |
+| `sandbox-policy.mode` | `read-only`, `workspace-write` | This repo uses `workspace-write` only. The third upstream mode skips the runner, so the cage is gone rather than wider — it is not used here, and `make check` fails if it reappears. |
+| `approval.policy` | `ask`, `never` | **There is no `auto`.** `auto` is a *preset* upstream that turns the sandbox off and asks; this repo does not use it. |
 | `tool-fs` | `read`, `readImage`, `write`, `edit`, `applyPatch` | the tools are left out when false |
 | `sandbox.runnerCommand` | a command list | the wrapper that becomes the shell (`cardine-bwrap`) |
 
-**The trap that cost this project a session:** `danger-full-access` and `runnerCommand` look like they combine, and they do not. The mode wins and the runner is skipped, so the agent runs with **no cage** while the profile still *looks* restricted. `make check` reported it as `~/.secrets` reachable, which was true.
+**The trap that cost this project a session:** the third upstream mode (`danger-full-access`) and `runnerCommand` look like they combine, and they do not. The mode wins and the runner is skipped, so the agent runs with **no cage** while the profile still *looks* restricted. `make check` reported it as `~/.secrets` reachable, which was true — and that is why the name is now banned in this repo rather than merely discouraged.
 
 Tools run in the **dsh host process**; only the shell route goes through the runner. That is why `tool-fs` write scope and the cage's write scope are two different things and can disagree.
 
@@ -129,7 +133,6 @@ Two rules that came out of failures:
   **shell** write all of `$HOME`. Real, and unresolved.
 - `lib/dsh-schema.sh` searches `@deepseek-ai/<domain>` as sibling packages; this install nests them
   under `@deepseek-ai/dsh/node_modules/@deepseek-ai/`. The probe silently finds nothing.
-- `install-lab.sh --wide` still emits `danger-full-access`, the mode that removes the cage.
 
 ## Deliberately later
 
