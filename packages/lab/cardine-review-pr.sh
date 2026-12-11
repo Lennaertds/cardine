@@ -237,7 +237,8 @@ write_log() {
     local stamp log verdict
     stamp="$(date -u +%Y-%m-%dT%H-%M-%SZ)"
     log="$log_dir/${stamp}-pr${pr}.md"
-    verdict="$(grep -E '^STATUS: (MERGED|REJECTED|APPROVED)' <<<"$out" | tail -1 || true)"
+    verdict="$(grep -v '^[[:space:]]*$' <<<"$out" | tail -1 | sed 's/^[[:space:]]*//' || true)"
+    [[ "$verdict" =~ ^STATUS:\ (APPROVED|REJECTED|MERGED) ]] || verdict="none"
     [[ -d "$log_dir" ]] || die "log folder missing: $log_dir — a stale checkout? The folder is part of this branch; run 'git checkout' from your terminal and never from the agent"
     local task_fence out_fence
     task_fence="$(md_fence "$task")"
@@ -498,7 +499,12 @@ except Exception as e:
 
     # Run the decision and act
     local final_status line
-    final_status="$(grep -E '^STATUS: (MERGED|REJECTED|APPROVED)' "$transcript" | tail -1 | sed 's/^STATUS: \([A-Z]*\).*/\1/' || true)"
+    # Only the last non-empty line is the verdict. The diff quotes STATUS
+    # lines inside the self-test, and a cut-off answer must not count as one.
+    local last_line
+    last_line="$(grep -v '^[[:space:]]*$' "$transcript" | tail -1 | sed 's/^[[:space:]]*//' || true)"
+    final_status=""
+    [[ "$last_line" =~ ^STATUS:\ (APPROVED|REJECTED|MERGED) ]] && final_status="${BASH_REMATCH[1]}"
     line="$(bash "$SELF_DIR/review-decision.sh" "${final_status:-none}" "$gate_rc" "$([[ "$dry" -eq 1 ]] && echo dry || true)")"
     {
         printf '\n## Decision (host)\n\n'
@@ -570,6 +576,7 @@ That line is expected. It is not a finding and it is not a reason to reject.
 
 A finding is a defect you can quote from the diff. Name the path, what is wrong, and: read only
 If something is not a defect, leave it out. Findings is only defects. If there are none, Findings is the word none.
+Do not walk the diff line by line. Do not quote a STATUS line from the code. A quoted STATUS is not your verdict. Your verdict is the last line of your answer.
 A command you cannot run is not a defect. Do not claim a name is missing unless the diff shows the declaration and the name is absent from it. Do not call a value unused when the same diff prints it.
 
 Evidence is three lines. One line is: gate: not run

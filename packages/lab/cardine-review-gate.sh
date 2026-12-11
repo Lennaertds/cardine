@@ -148,6 +148,12 @@ except Exception:
     pass' 2>/dev/null || true)"
 status_line="$(grep -E '^[[:space:]]*STATUS: (MERGED|REJECTED|APPROVED)' <<<"$final_text" | tail -1 | sed 's/^[[:space:]]*//' || true)"
 [[ -n "$status_line" ]] || status_line="$(grep -E '^[[:space:]]*STATUS: (MERGED|REJECTED|APPROVED)' "$transcript" | tail -1 | sed 's/^[[:space:]]*//' || true)"
+# Auto: a STATUS line quoted from the diff is not the verdict. Only the last
+# non-empty line counts. A cut-off answer therefore has no verdict.
+if [[ "$mode" == "auto" ]]; then
+    status_line="$(grep -v '^[[:space:]]*$' "$transcript" | tail -1 | sed 's/^[[:space:]]*//' || true)"
+    [[ "$status_line" =~ ^STATUS:\ (APPROVED|REJECTED|MERGED) ]] || status_line=""
+fi
 verdict_kind="$(sed -n 's/^STATUS: \([A-Z]*\).*/\1/p' <<<"$status_line")"
 
 # 2. The gate, run here.
