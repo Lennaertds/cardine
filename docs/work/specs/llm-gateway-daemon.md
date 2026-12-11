@@ -73,16 +73,24 @@ and `docker.sock` (runs containers without exposing the daemon's state).
 
 ### File: `packages/lab/llm-gateway-daemon`
 
-A bash script (or Python, whichever is simpler) that:
+A bash script that:
 
-1. Reads `DSH_HOME/.env` (default `~/.dsh/.env`) at startup.
-2. Opens a Unix socket at `~/.dsh/run/llm-gateway.sock`.
+1. Reads `DSH_HOME/.env` (default `~/.dsh/.env`) at startup, or falls back to
+   the `DEEPSEEK_API_KEY` env var (for testing).
+2. Opens a Unix socket at `~/.dsh/run/llm-gateway.sock` (configurable via
+   `$LLM_GATEWAY_SOCKET_DIR`).
 3. Accepts one JSON request per connection: `{"prompt": "..."}`.
-4. Calls the DeepSeek API with `curl`, using the key as `Authorization: Bearer`.
-5. Returns the model's response as JSON: `{"text": "..."}` or `{"error": "..."}`.
-6. Rejects any request where `prompt` exceeds a max length (e.g. 200k chars).
-7. Logs nothing that contains the key or the prompt text — only timestamps and
-   response sizes.
+4. Uses **Python** as the socket listener (handles concurrent connections,
+   always available). Tests for `nc -e` at runtime (some distros list `-e` in
+   help but reject it at runtime); falls back to socat if installed.
+5. Calls the DeepSeek API via `curl`, with the key as `Authorization: Bearer`.
+   The JSON payload is built by Python to avoid shell quoting issues.
+6. Returns the model's response as JSON: `{"text": "..."}` or `{"error": "..."}`.
+7. Rejects any request where `prompt` exceeds `MAX_PROMPT_LENGTH` (200k chars).
+8. Logs to `~/.local/share/llm-gateway/daemon.log` — only timestamps and
+   response sizes, never the key or prompt content.
+9. Supports CLI flags: `--install` (copies daemon + service, enables systemd
+   unit), `--status`, `--stop`, `--test`.
 
 **Socket protocol:**
 
@@ -259,7 +267,7 @@ No changes. The pure function already handles all verdicts and gate exits.
 
 | File | Role | Status |
 |------|------|--------|
-| `packages/lab/llm-gateway-daemon` | The host daemon — reads key, listens on socket, calls API. Supports `--install`, `--status`, `--stop`, `--test`. Uses `nc -U` (OpenBSD netcat) as the primary listener, falls back to socat, ncat, or Python. | New |
+| `packages/lab/llm-gateway-daemon` | The host daemon — reads key, listens on socket, calls API. Supports `--install`, `--status`, `--stop`, `--test`. Uses Python as the primary listener (always available), tests `nc -e` at runtime, falls back to socat. | New |
 | `packages/lab/llm-gateway-daemon.service` | systemd user service template | New |
 | `packages/lab/cardine-review-pr.sh` | New verb `auto`, prompt builder `build_auto_prompt` | Modified |
 | `packages/lab/cardine-review-gate.sh` | New `--mode auto` flag, validates transcript structure instead of tool calls | Modified |
@@ -316,15 +324,24 @@ No changes. The pure function already handles all verdicts and gate exits.
 
 ### Remaining before use
 
-1. Install the daemon on the host:
+1. Install the daemon on the host (outside the cage):
    ```
    bash packages/lab/llm-gateway-daemon --install
    systemctl --user enable --now llm-gateway-daemon
    ```
 2. Verify the socket exists: `ls -la ~/.dsh/run/llm-gateway.sock`
-3. Test with a dry-run review:
+3. The daemon must be running **before** the cage session starts — the socket
+   is bound at cage startup. If the daemon was just started, open a fresh
+   dsh/Zed session.
+4. Test with a dry-run review from the host terminal:
    ```
-   cardine-review-pr.sh auto <n> --dry-run
+   bash packages/lab/cardine-review-pr.sh auto 15 --dry-run
    ```
-4. The daemon must be running on the host (outside the cage). The agent inside
-   the cage finds it via `$CARDINE_LLM_SOCKET`.
+
+### Known issues and workarounds
+
+| Issue | Cause | Workaround |
+|-------|-------|------------|
+| `cardine-review-pr.sh` says "LLM gateway not available" when run from host | Script defaulted to `~/.dsh/run/llm-gateway.sock` but `$HOME` resolves to the masked cage path on some systems | Ensure the daemon is running (`systemctl --user status`) and run from a host terminal, not a dsh session. The script also checks `$CARDINE_LLM_SOCKET` if set. |
+| `nc: invalid option -- 'e'` in daemon log | Debian/Ubuntu OpenBSD netcat lists `-e` in help text but rejects it at runtime | Fixed in the daemon: tests `-e` at runtime with `timeout 1 nc -U -l -e /bin/true` and falls back to Python if it fails. |
+| Socket not visible inside an existing cage | bwrap binds the socket only at cage startup. If the daemon starts after the cage, the socket is not mounted. | Restart the dsh session or open a new Zed thread after starting the daemon. The daemon is a systemd user service that starts at login, so this is a one-time issue. |
