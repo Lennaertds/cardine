@@ -169,7 +169,13 @@ start_daemon() {
     # then socat, then Python.
     # Note: Debian/Ubuntu's OpenBSD netcat has -U but no -e (disabled for
     # security). A silent fallback to Python handles both cases.
-    if command -v nc &>/dev/null && nc -h 2>&1 | grep -q -- '-e'; then
+    # Test nc -e at runtime: some distros (Debian) list -e in help but reject it.
+    nc_has_e=0
+    if command -v nc &>/dev/null; then
+        # Try a quick listen on /dev/null to check if -e is accepted
+        timeout 1 nc -U -l -e /bin/true "$(mktemp -u)" 2>/dev/null </dev/null && nc_has_e=1 || true
+    fi
+    if [[ "$nc_has_e" -eq 1 ]]; then
         log INFO "using nc -e (OpenBSD netcat)"
         rm -f "$SOCKET"
         while true; do
