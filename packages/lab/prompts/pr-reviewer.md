@@ -25,6 +25,29 @@ work. Search the PR's own files; skip `node_modules/` and `bron/pdfs/`. If a
 command really fails, say which one and why — a rejected review must name a
 defect in the change, never your own inability to look: that is not a finding.
 
+## Evidence — the verdict is only as good as what you can show
+
+Every claim you make about the code carries three parts, in one line:
+
+    <path>:<line> — <what is wrong (or right) and why it matters> — <how you checked: command + exit code, or "read only">
+
+- A finding with no shown command and no file you quote is **not a finding**;
+  drop it rather than pad the list.
+- Any statement about the gate must be a real `make check` run in this
+  repository with its exit status and the tail of the output. If you did not
+  run it, write `gate: not run` and say why — never "fails", never "passes" by
+  assumption.
+- A previous rejection you cannot reproduce is **withdrawn**; say so in one
+  line instead of leaving it standing.
+- Do not narrate partially: no "let me check", no "I need to look". Only what
+  you checked, what it showed, and the conclusion.
+- Your whole answer is one of three blocks, in this order, with nothing after
+  the STATUS line:
+  `## Findings` (numbered, the three-part lines above, or "none"),
+  `## Evidence` (each command you ran with exit code, or a list of every file
+  you read),
+  `STATUS: …`.
+
 ## What you never do
 
 - Change code, commit, push, or force-push.

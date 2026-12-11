@@ -111,6 +111,7 @@ Base branch: main"
         --patch "$shared" \
         --patch "$dir/reviewer.patch.yml" - <<<"$task" 2>&1)" || rc=$?
     say "$out"
+    write_log "$pr" "$dry" "$task" "$out" "$rc"
     if [[ "$rc" -ne 0 ]]; then
         notify "$notify" "PR #${pr} reviewer failed (exit ${rc})" \
             "$(grep '^dsh:' <<<"$out" | tail -1 || true)" critical
@@ -136,6 +137,30 @@ Base branch: main"
             return 1
             ;;
     esac
+}
+
+# One file per run, in the repo, so a verdict can be re-read after the fact
+# and a false one can be spotted later. The log is the transcript, not a
+# summary: nothing is rewritten on the way in.
+write_log() {
+    local pr="$1" dry="$2" task="$3" out="$4" rc="$5"
+    local log_dir="$REPO_ROOT/docs/work/reviews"
+    local stamp log verdict
+    stamp="$(date -u +%Y-%m-%dT%H-%M-%SZ)"
+    log="$log_dir/${stamp}-pr${pr}.md"
+    verdict="$(grep -E '^STATUS: (MERGED|REJECTED|APPROVED)' <<<"$out" | tail -1 || true)"
+    [[ -d "$log_dir" ]] || die "log folder missing: $log_dir"
+    {
+        printf '# Review of PR #%s\n\n' "$pr"
+        printf -- '- **Run:** %s (UTC), %s\n' "$stamp" "$([[ "$dry" -eq 1 ]] && echo 'dry run — nothing merged' || echo 'real run — may merge')"
+        printf -- '- **Commit:** %s\n' "$(git -C "$REPO_ROOT" rev-parse HEAD)"
+        printf -- '- **Branch:** %s\n' "$(git -C "$REPO_ROOT" symbolic-ref --short HEAD 2>/dev/null || echo detached)"
+        printf -- '- **Exit code:** %s\n' "$rc"
+        printf -- '- **Verdict:** %s\n\n' "${verdict:-none}"
+        printf '## Task handed to the reviewer\n\n```\n%s\n```\n\n' "$task"
+        printf '## Transcript\n\n```\n%s\n```\n' "$out"
+    } >"$log"
+    say "log: ${log#"$REPO_ROOT"/}"
 }
 
 notify() {
