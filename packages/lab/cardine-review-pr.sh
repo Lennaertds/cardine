@@ -417,9 +417,11 @@ cmd_auto() {
     runner_ready
 
     # Check that the LLM gateway socket is available
-    local socket="${CARDINE_LLM_SOCKET:-}"
-    if [[ -z "$socket" || ! -S "$socket" ]]; then
-        die "LLM gateway not available (\$CARDINE_LLM_SOCKET='${socket:-unset}') — start the daemon or use 'start' for the sibling path"
+    # Inside the cage, $CARDINE_LLM_SOCKET is set by cardine-bwrap.
+    # On the host, default to ~/.dsh/run/llm-gateway.sock.
+    local socket="${CARDINE_LLM_SOCKET:-${HOME}/.dsh/run/llm-gateway.sock}"
+    if [[ ! -S "$socket" ]]; then
+        die "LLM gateway not available ($socket) — start the daemon or use 'start' for the sibling path"
     fi
 
     local base dir transcript prompt response json_text rc
