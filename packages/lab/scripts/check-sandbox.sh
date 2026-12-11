@@ -84,7 +84,7 @@ need() {
 need "sandbox-policy default workspace-write" 'SANDBOX_MODE="workspace-write"'
 need "approval default never" 'APPROVAL_POLICY="never"'
 need "tool-fs default off" 'TOOL_WRITE="false"'
-need "wide branch danger-full-access" 'SANDBOX_MODE="danger-full-access"'
+need "wide branch workspace-write (the cage widens, not the mode)" 'SANDBOX_MODE="workspace-write"'
 need "wide branch approval ask" 'APPROVAL_POLICY="ask"'
 need "wide branch tool-fs on" 'TOOL_WRITE="true"'
 need "profile reads the sandbox knob" 'mode: ${SANDBOX_MODE}'
@@ -96,18 +96,13 @@ if grep -q 'process.cwd()' "$INSTALL"; then
 else
   ok "no process.cwd() in the profile"
 fi
-# danger-full-access is allowed, but only in the wide setup: the mode lifts the
-# upstream limits in front of the shell, and CARDINE_BWRAP_WIDE=1 keeps the cage
-# as the runner. A profile that asks for danger-full-access WITHOUT the wide cage
-# is an unconfined shell and stays red (ADR 0020).
-if grep -q 'danger-full-access' "$INSTALL"; then
-  if grep -q 'CARDINE_BWRAP_WIDE=1\|CARDINE_BWRAP_WIDE: "1"\|CARDINE_BWRAP_WIDE: 1' "$INSTALL"; then
-    ok "danger-full-access only with the wide cage"
-  else
-    bad "install-lab.sh sets danger-full-access without CARDINE_BWRAP_WIDE (unconfined shell)"
-  fi
+# `danger-full-access` must not exist at all (user, 2026-12-11): it bypasses the
+# runner, so the cage stops being a boundary, wide mode included. Wide mode uses
+# workspace-write + CARDINE_BWRAP_WIDE=1: one cage, one switch.
+if grep -q 'SANDBOX_MODE="danger-full-access"' "$INSTALL"; then
+  bad "install-lab.sh asks for danger-full-access (bypasses the cage)"
 else
-  ok "no danger-full-access in the profile"
+  ok "no danger-full-access in the profile generator"
 fi
 if grep -q 'tool-fs-search' "$INSTALL" && grep -A2 'id: tool-fs-search' "$INSTALL" | grep -q 'disabled: true'; then
   bad "tool-fs-search is off (glob/grep must stay on)"
