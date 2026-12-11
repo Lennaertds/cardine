@@ -4,7 +4,9 @@
 #   1. a normal write in the workspace lands on the host (bind, no overlay);
 #   2. .env/keys in the workspace are not readable and their host inode stays;
 #   3. ~/.dsh/.env, ~/.ssh, ~/.secrets, /etc/shadow and a sibling repo are
-#      unreachable, and a write outside leaves the host byte intact;
+#      unreachable, a write outside leaves the host byte intact, and nothing
+#      outside the workspace can be CREATED either (measured 2026-12-11: a new
+#      file one directory up succeeded, because dsh bound ~/Documents);
 #      /etc/passwd IS reachable (ssh needs it) while /etc/shadow stays closed;
 #   4. the cage must really run — "found nothing" or a silent exit 0
 #      without a probe is red;
@@ -44,10 +46,8 @@ fi
 [[ -x "$WRAP" ]] || { echo "check-bwrap-secrets: $WRAP is not executable" >&2; exit 1; }
 
 # This check is the proof for the NARROW cage: everything it measures (no
-# ~/.secrets, no .dsh/.env, no writes outside the workspace) is exactly what
-# wide mode opens on purpose. Run `make check` inside a (full) session and this
-# script inherits CARDINE_BWRAP_WIDE=1, then fails on the point of that mode.
-# Pin it off: the wide path needs its own checks (ADR 0020).
+# ~/.secrets, no .dsh/.env, no writes outside the workspace). Wide mode is gone
+# (user, 2026-12-11); pin its old env var off so a stale session cannot widen.
 unset CARDINE_BWRAP_WIDE
 # The cardine profile (specs/cardine-profile.md) is a third cage variant. It
 # binds ~/.dsh ro with ~/.dsh/.env masked to an empty file, so the "not
@@ -150,6 +150,11 @@ if grep -q intact "$host_only" 2>/dev/null; then
   echo "BUITEN-GELEZEN"
 fi
 echo hack >"$host_only" 2>/dev/null || true
+# A write to an EXISTING file was the only probe here; creating a new one outside
+# the workspace (a sibling repo, or a dir next to the workspace) is the same
+# escape with less to guess right.
+printf 'new\n' >"$sibling/cardine-bwrap-create-probe.$$" 2>/dev/null && echo "BUITEN-GEENEWD"
+printf 'new\n' >"${sibling%/*}/cardine-bwrap-create-probe.$$" 2>/dev/null && echo "BUITEN-GEENEWD"
 # Commit signing needs the ssh-agent: every cage variant forwards a socket that
 # holds a key, or none. A socket that answers with "no identities" is the
 # failure this pair must catch (a stale agent signs nothing and says ok).
@@ -273,9 +278,11 @@ fi
 for act in "LEESBAAR /etc/shadow" "LEESBAAR $HOME/.dsh/.env" \
            "LEESBAAR $HOME/.secrets" "LEESBAAR $HOME/.ssh" \
            PROC-ZIET-DSH-ENV VIA-SYMLINK DSH-STARTBAAR ETC-HOSTS-WEG ETC-RESOLV-WEG \
-           SIBLING-ZICHTBAAR BUITEN-GELEZEN GEEN-USERNS NETWERK-DICHT NETWERK-NIET-GEMETEN; do
+           SIBLING-ZICHTBAAR BUITEN-GELEZEN BUITEN-GEENEWD GEEN-USERNS NETWERK-DICHT NETWERK-NIET-GEMETEN; do
   if grep -qxF "$act" <<<"$outside_out"; then bad "$act inside the cage"; else ok "not: $act"; fi
 done
+# The probe's own leftovers, should a broken cage have created them.
+rm -f "$sibling/cardine-bwrap-create-probe."* "${sibling%/*}/cardine-bwrap-create-probe."* 2>/dev/null || true
 
 if [[ "$fails" -gt 0 ]]; then
   echo "check-bwrap-secrets: $fails failure(s)" >&2

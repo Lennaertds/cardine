@@ -124,8 +124,8 @@ fi
 # Careful: "ls fails" alone is no proof — a cage that does not start also
 # fails. So first prove THAT the cage runs, and only then ~/.secrets.
 ###############################################################################
-# Same reason as check-bwrap-secrets.sh: this measures the NARROW cage, so it
-# must not inherit CARDINE_BWRAP_WIDE from a (full) session it runs in.
+# This measures the NARROW cage, so it must not inherit a profile or the old
+# wide flag from the session it runs in.
 unset CARDINE_BWRAP_WIDE
 unset CARDINE_BWRAP_PROFILE
 if [ -x "$LAB_DIR/cardine-bwrap" ] && command -v bwrap >"$NULL_SINK"; then

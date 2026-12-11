@@ -1,6 +1,6 @@
 # 0020 — The wide profile gets a wider cage and read-open secrets
 
-- **Status:** accepted
+- **Status:** **superseded** (2026-12-11) — wide mode and `danger-full-access` are removed at the user's request; the `cardine` profile is the only cage (`CARDINE_BWRAP_WIDE`, `install-lab.sh --wide`, the `(full)` Zed entry and `check-bwrap-wide.sh` are gone). The note below stays as history.
 - **Date:** 2026-11-29
 - **Touches:** [0016](0016-secrets-live-outside-the-repos-and-the-filesystem-tools-are-closed.md), [0017](0017-the-agent-writes-in-the-cage-and-the-fs-write-tools-are-off.md), `packages/lab/cardine-bwrap`, `packages/lab/install-lab.sh`, `packages/lab/scripts/check-sandbox.sh`.
 

@@ -54,13 +54,6 @@ else
   bad "shell cage (check-bwrap-secrets)"
 fi
 
-echo "check-sandbox: wide mode (ADR 0020)"
-if bash "$LAB_DIR/scripts/check-bwrap-wide.sh"; then
-  ok "wide mode: HOME open, secrets read-open and write-closed"
-else
-  bad "wide mode (check-bwrap-wide)"
-fi
-
 echo "check-sandbox: read boundary and repo secrets"
 if bash "$LAB_DIR/scripts/check-secrets.sh"; then
   ok "guard tests and no secret in git"
@@ -78,15 +71,13 @@ need() {
   fi
 }
 # The profile knobs are emitted through ${SANDBOX_MODE}/${APPROVAL_POLICY}/
-# ${TOOL_WRITE} so one generator produces both the tight and the wide profile.
-# Asserting the literal strings would only pass while the template was
-# hard-coded; assert both branches of the assignment instead.
+# ${TOOL_WRITE}. Assert the tight default and the cardine branch.
 need "sandbox-policy default workspace-write" 'SANDBOX_MODE="workspace-write"'
 need "approval default never" 'APPROVAL_POLICY="never"'
 need "tool-fs default off" 'TOOL_WRITE="false"'
-need "wide branch workspace-write (the cage widens, not the mode)" 'SANDBOX_MODE="workspace-write"'
-need "wide branch approval ask" 'APPROVAL_POLICY="ask"'
-need "wide branch tool-fs on" 'TOOL_WRITE="true"'
+need "cardine branch workspace-write (the cage widens, not the mode)" 'SANDBOX_MODE="workspace-write"'
+need "cardine branch approval never" 'APPROVAL_POLICY="never"'
+need "cardine branch tool-fs on" 'TOOL_WRITE="true"'
 need "profile reads the sandbox knob" 'mode: ${SANDBOX_MODE}'
 need "profile reads the approval knob" 'policy: ${APPROVAL_POLICY}'
 need "profile reads the tool-fs knob" 'write: ${TOOL_WRITE}'
@@ -97,8 +88,8 @@ else
   ok "no process.cwd() in the profile"
 fi
 # `danger-full-access` must not exist at all (user, 2026-12-11): it bypasses the
-# runner, so the cage stops being a boundary, wide mode included. Wide mode uses
-# workspace-write + CARDINE_BWRAP_WIDE=1: one cage, one switch.
+# runner, so the cage stops being a boundary. There is no wider mode: the
+# cardine profile is the only one (user, 2026-12-11).
 if grep -q 'SANDBOX_MODE="danger-full-access"' "$INSTALL"; then
   bad "install-lab.sh asks for danger-full-access (bypasses the cage)"
 else

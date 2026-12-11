@@ -39,7 +39,7 @@ Zed ─► dsh server ─► profile (policy) ─► tool ─► cardine-bwrap (
 - **The server name is the only "profile" Zed knows.** Several entries may share one `--profile`; the env makes them behave differently (`(full)` and `DeepSeek Harness` both run `acp`).
 - **Env is read at process spawn.** Editing settings does nothing to a running server: `pkill -f "bin/dsh"` and the next prompt spawns a fresh one.
 - `~/.config/zed/settings.json` is a **symlink** into `~/sync/dotfiles/`. Edit the dotfiles file.
-- **No sandbox mode in this repo leaves the cage.** `cardine-bwrap` unsets `DSH_PERMISSION_MODE`, `install-lab.sh` never writes `danger-full-access` (wide mode is `workspace-write` + `CARDINE_BWRAP_WIDE=1`), and `make check` fails if the generator asks for it. The cage is the only thing that widens.
+- **No sandbox mode in this repo leaves the cage.** `cardine-bwrap` unsets `DSH_PERMISSION_MODE`, `install-lab.sh` never writes `danger-full-access`, and `make check` fails if the generator asks for it. The cardine profile is the only cage; there is no wide or full mode.
 
 ## Layer 2 — dsh and the profile
 
@@ -82,19 +82,17 @@ Tools run in the **dsh host process**; only the shell route goes through the run
 | `/usr`, `/lib*`, `/bin` | read-only bind |
 | `/etc` | **`--tmpfs`**: writable per cage, disappears with it (a write there is neither a leak nor a boundary) |
 | `/tmp` | bound to a private host dir, cleaned on exit |
-| workspace | `--bind`, so a write lands on the host immediately |
+| workspace (dsh's own `--bind` of `workspaceRoot`) | so a write lands on the host immediately |
+| `~/Documents` when the caller bound no workspace | **`--ro-bind`**: visible (sibling repos), not writable. Until 2026-12-11 an rw fallback bind at this path *overrode* the workspace bind (last mount wins), so the shell could write all of `~/Documents`; measured: `printf x > ../sibling/tmp-write-probe.txt` exit 0 from a cage shell. |
 | `~/.dsh/profiles` | read-only |
 | `~/.ssh`, `~/.secrets`, `~/.aws`, `~/Documents` outside the workspace | **not mounted at all** (§ the `cardine` profile re-opens `~/.ssh` rw and `~/.gitconfig` ro — git doors, 2026-11-30) |
 | ordinary `/dev/*` device nodes | `--dev /dev` then **re-bound from the host** (a bare `--dev` in the user namespace mknod's them as `nobody`) |
 | `.env`, `*.pem`, `id_*` inside the workspace | masked with a read-only empty file (skipped in `.venv`, `node_modules`, `site-packages`: pip unlinks before writing, and a mask breaks `rm -rf .venv`) |
 
-**Wide mode** (`CARDINE_BWRAP_WIDE=1`, ADR 0020): bind all of `$HOME` read-write, then re-bind `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.netrc`, `~/.docker/config.json`, `~/.dsh/.env` **read-only on top**. Read everything, write `$HOME`, write no secret, write nothing outside `$HOME`.
-
 **How to tell which layer refused**, in one command each:
 
 ```bash
 grep -c bwrap /proc/self/mountinfo      # 0 = no cage at all (a config bug, not a policy)
-test -w ~/Documents && echo open        # is the cage wide?
 ```
 
 - `0` → layer 1–3 is wrong; `make check` will say so.
@@ -107,9 +105,8 @@ test -w ~/Documents && echo open        # is the cage wide?
 
 | Script | Proves |
 |--------|--------|
-| `check-bwrap-secrets.sh` | the **narrow** cage: writes land, secrets do not, no sibling visibility. Always pinned `CARDINE_BWRAP_WIDE=0`. |
-| `check-secrets.sh` | read boundary + no secret in git. Pinned narrow for the same reason. |
-| `check-bwrap-wide.sh` | the **wide** cage: `$HOME` open, `/usr` closed, a secret readable **and not writable**, plus a counter-check that without the flag `$HOME` is closed. |
+| `check-bwrap-secrets.sh` | the **narrow** cage: writes land, secrets do not, no sibling visibility, and nothing outside the workspace can be created. |
+| `check-secrets.sh` | read boundary + no secret in git. |
 
 Pinning is deliberate: a check that measures the narrow cage must not inherit the wide flag from the session it runs in, or `make check` inside a `(full)` session reports the wide mode's *intent* as a failure.
 

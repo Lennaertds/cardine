@@ -27,14 +27,13 @@
 - `cardine-bwrap` appends the profile mounts itself (`--ro-bind` for the
   read-only paths, `--bind` for `.local` and `go`) instead of relying on the
   caller; the wrapper no longer silently discards caller `--ro-bind`.
-- `check-bwrap-secrets.sh` and `check-bwrap-wide.sh` unset `CARDINE_BWRAP_WIDE`
+- `check-bwrap-secrets.sh` and `check-secrets.sh` unset `CARDINE_BWRAP_WIDE`
   and `CARDINE_BWRAP_PROFILE` before measuring the narrow cage, so a session
   running inside a cardine cage measures itself correctly.
-- `check-bwrap-wide.sh` proves the nested wide cage really started by
-  comparing bwrap layer count strictly *increases* (a bare terminal is `0→1`,
-  an agent already inside a cardine cage is `3→4`); a failing cage leaves the
-  count unchanged so the gate still trips. A bare host shell with base layer
-  `0` is guarded with `|| true`.
+- **Wide mode is removed** (2026-12-11): `CARDINE_BWRAP_WIDE`, the
+  `install-lab.sh --wide` flag and the `(full)` Zed entry, the `sandbox-wide`
+  make target and `check-bwrap-wide.sh` are gone. The `cardine` profile is the
+  only cage. ADR 0020 is superseded.
 
 ### Fixed
 - `cardine-status.sh` knows that `secrets-guard` absence in profile `cardine`
