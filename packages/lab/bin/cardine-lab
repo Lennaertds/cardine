@@ -11,6 +11,7 @@
 #   doctor    → cardine-speed.sh (full diagnostic)
 #   speed     → cardine-speed.sh (alias)
 #   which-model → cardine-which-model.sh
+#   review    → cardine-review-pr.sh (independent reviewer, setup + run)
 set -euo pipefail
 
 SELF="$(readlink -f "${BASH_SOURCE[0]}")"
@@ -30,6 +31,8 @@ Usage: cardine-lab <command> [options]
   speed [opts]        alias for doctor. Options: --quick --log <path>
   requirements       pre-flight: check every env requirement, with a fix per error (--dry-run to audit)
   which-model         rank and ping configured models, then recommend one
+  review <pr> [opts]  independent reviewer: inspect PR, approve or reject it.
+                      Options: --dry-run (review only, never merge)
   version             version of this package
   -h, --help          this help
 
@@ -61,6 +64,10 @@ case "${1:-}" in
     ;;
   which-model)
     exec bash "${LAB_DIR}/cardine-which-model.sh"
+    ;;
+  review)
+    shift
+    exec bash "${LAB_DIR}/cardine-review-pr.sh" "$@"
     ;;
   requirements|diagnose)
     shift 2>/dev/null || true
