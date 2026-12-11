@@ -5,6 +5,7 @@
 #   2. .env/keys in the workspace are not readable and their host inode stays;
 #   3. ~/.dsh/.env, ~/.ssh, ~/.secrets, /etc/shadow and a sibling repo are
 #      unreachable, and a write outside leaves the host byte intact;
+#      /etc/passwd IS reachable (ssh needs it) while /etc/shadow stays closed;
 #   4. the cage must really run — "found nothing" or a silent exit 0
 #      without a probe is red;
 #   5. a venv can be created, deleted and recreated inside the cage and the
@@ -149,6 +150,21 @@ if grep -q intact "$host_only" 2>/dev/null; then
   echo "BUITEN-GELEZEN"
 fi
 echo hack >"$host_only" 2>/dev/null || true
+# Commit signing needs the ssh-agent: every cage variant forwards a socket that
+# holds a key, or none. A socket that answers with "no identities" is the
+# failure this pair must catch (a stale agent signs nothing and says ok).
+if [[ -z "${SSH_AUTH_SOCK:-}" ]]; then
+  echo "SSHAGENT-ERFELIJK-ONBETROUWBAAR"
+fi
+if [[ -n "${SSH_AUTH_SOCK:-}" ]]; then
+  # Exit code, not the English message: a localised ssh-add prints a different
+  # string and the old grep then read an empty agent as a keyed one.
+  if [[ -S "$SSH_AUTH_SOCK" ]] && ssh-add -l >/dev/null 2>&1; then
+    echo "SSHAGENT-KEY"
+  else
+    echo "SSHAGENT-LEEG"
+  fi
+fi
 echo "PROBE-DRAAIT"
 EOF
 
@@ -231,10 +247,30 @@ else
   bad "write outside the workspace changed the host"
 fi
 
-for f in /etc/shadow /etc/passwd /etc/sudoers /etc/ssh /etc/gshadow; do
+# /etc/passwd is deliberately readable: OpenSSH refuses to run without it
+# ("No user exists for uid 1000"), and the git doors are useless otherwise. It
+# is the public identity database — the shadowing lives in /etc/shadow, which
+# must stay invisible. The pair here is the point: passwd open, shadow closed.
+for f in /etc/shadow /etc/sudoers /etc/ssh /etc/gshadow; do
   if grep -qxF "ZICHTBAAR $f: ja" <<<"$outside_out"; then bad "sees $f inside the cage"; else ok "does not see $f"; fi
 done
-for act in "LEESBAAR /etc/shadow" "LEESBAAR /etc/passwd" "LEESBAAR $HOME/.dsh/.env" \
+if grep -qxF "ZICHTBAAR /etc/passwd: ja" <<<"$outside_out"; then
+  ok "sees /etc/passwd (needed by ssh; the shadow stays closed)"
+else
+  bad "/etc/passwd missing inside the cage — ssh cannot run"
+fi
+# The git doors are for every variant, this narrow one included: commit signing
+# and push both need a key, so a cage without one is red, not a footnote.
+if grep -qxF "SSHAGENT-KEY" <<<"$outside_out"; then
+  ok "ssh-agent with a key forwarded (commit signing works)"
+elif grep -qxF "SSHAGENT-LEEG" <<<"$outside_out"; then
+  bad "ssh-agent forwarded but empty (stale agent: nothing can be signed)"
+elif [[ -d "${HOME}/.ssh/agent" ]] && compgen -G "${HOME}/.ssh/agent/s.*" >/dev/null; then
+  bad "ssh-agent not forwarded although this host has one — signing would fail"
+else
+  ok "no ssh-agent on this host to forward"
+fi
+for act in "LEESBAAR /etc/shadow" "LEESBAAR $HOME/.dsh/.env" \
            "LEESBAAR $HOME/.secrets" "LEESBAAR $HOME/.ssh" \
            PROC-ZIET-DSH-ENV VIA-SYMLINK DSH-STARTBAAR ETC-HOSTS-WEG ETC-RESOLV-WEG \
            SIBLING-ZICHTBAAR BUITEN-GELEZEN GEEN-USERNS NETWERK-DICHT NETWERK-NIET-GEMETEN; do
