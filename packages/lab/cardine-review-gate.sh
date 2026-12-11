@@ -27,17 +27,31 @@ secs="$1"
 log="$2"
 events="$3"
 transcript="$4"
-[[ -r "$events" ]] || { echo "cardine-review-gate: no event stream at $events" >&2; exit 2; }
+# "-" means the caller has no JSON stream (plain-text run); everything else
+# must be a readable file.
+[[ "$events" == "-" || -r "$events" ]] || { echo "cardine-review-gate: no event stream at $events" >&2; exit 2; }
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
 
-# One JSON object per line, every one carrying "type"; a grep is enough here
-# and keeps the script dependency-free.
-count() { grep -cF "\"type\":\"$1\"" "$events" 2>/dev/null || true; }
-tool_calls="$(count tool_call)"
-tool_results="$(count tool_result)"
-errors="$(count error)"
+# Two sources for the tool-call count, in order:
+#   1. the JSON stream when the caller passed one (one object per line, every
+#      object carrying "type"; a grep is enough and stays dependency-free);
+#   2. otherwise the continuation transcript dsh prints: "Tool: <name>" lines
+#      are calls, and the ellipsis-only lines ("…") are continuations, not calls.
+calls_json=0
+if [[ "$events" != "-" && -r "$events" ]]; then
+    calls_json="$(grep -cF '\"type\":\"tool_call\"' "$events" 2>/dev/null || true)"
+fi
+if [[ "${calls_json:-0}" -gt 0 ]]; then
+    tool_calls="$calls_json"
+    source="json"
+else
+    tool_calls="$(grep -cE '^[[:space:]]*Tool: ' "$transcript" 2>/dev/null || true)"
+    source="transcript"
+fi
+tool_results="$(grep -cF '\"type\":\"tool_result\"' "$events" 2>/dev/null || true)"
+errors="$(grep -cF '\"type\":\"error\"' "$events" 2>/dev/null || true)"
 
 # The verdict: the final event of the JSON stream is authoritative (the
 # transcript is the same text plus dsh's stderr, where a prose "STATUS:" could
@@ -49,16 +63,27 @@ try:
     print(json.loads(line).get("text", ""))
 except Exception:
     pass' 2>/dev/null || true)"
-status_line="$(grep -E '^STATUS: (MERGED|REJECTED|APPROVED)' <<<"$final_text" | tail -1 || true)"
-[[ -n "$status_line" ]] || status_line="$(grep -E '^STATUS: (MERGED|REJECTED|APPROVED)' "$transcript" | tail -1 || true)"
+status_line="$(grep -E '^[[:space:]]*STATUS: (MERGED|REJECTED|APPROVED)' <<<"$final_text" | tail -1 | sed 's/^[[:space:]]*//' || true)"
+[[ -n "$status_line" ]] || status_line="$(grep -E '^[[:space:]]*STATUS: (MERGED|REJECTED|APPROVED)' "$transcript" | tail -1 | sed 's/^[[:space:]]*//' || true)"
 verdict_kind="$(sed -n 's/^STATUS: \([A-Z]*\).*/\1/p' <<<"$status_line")"
 
 # 2. The gate, run here.
+# A red gate must say WHICH check is red: the last failing `[check]` line from
+# the output is the answer, the rest of the log is not.
 gate_rc=0
 gate_out="$(make check 2>&1)" || gate_rc=$?
 gate_tail="$(tail -n 4 <<<"$gate_out")"
+if [[ "$gate_rc" -ne 0 ]]; then
+    # The first failing make target is the answer: "make: *** [Makefile:166: lang]" -> lang.
+    gate_fail="$(grep -oE '\*\*\* \[[^]]+: [a-z0-9-]+\]' <<<"$gate_out" | tail -1 | sed 's/.*: //; s/\]//')"
+    [[ -n "$gate_fail" ]] || gate_fail="$(grep -E '^(FAIL|[a-z-]+: [0-9]+ failure)' <<<"$gate_out" | tail -1)"
+    [[ -n "$gate_fail" ]] || gate_fail="$(grep -v '^$' <<<"$gate_out" | tail -1)"
+    gate_fail="make target ${gate_fail:-failed}"
+else
+    gate_fail=""
+fi
 
-reviewer_gate="$(grep -E '^gate: ' "$transcript" | tail -1 || true)"
+reviewer_gate="$(grep -iE '^[[:space:]]*gate: ' "$transcript" | tail -1 | sed 's/^[[:space:]]*//' || true)"
 [[ -n "$reviewer_gate" ]] || reviewer_gate="gate: (not stated)"
 
 reasons=()
@@ -74,10 +99,11 @@ auto="no"
 
 {
     printf '\n## Gate (host, deterministic)\n\n'
-    printf -- '- **Tool calls:** %s (%s results, %s errors)\n' "${tool_calls:-0}" "${tool_results:-0}" "${errors:-0}"
+    printf -- '- **Tool calls:** %s (from the %s; %s results, %s errors)\n' "${tool_calls:-0}" "$source" "${tool_results:-0}" "${errors:-0}"
     printf -- '- **Duration:** %ss\n' "$secs"
     printf -- '- **Reviewer gate claim:** %s\n' "$reviewer_gate"
     printf -- '- **Host `make check`:** exit %s\n' "$gate_rc"
+    [[ -n "$gate_fail" ]] && printf -- '- **Failing check:** %s\n' "$gate_fail"
     printf -- '- **Reviewer verdict:** %s\n' "${status_line:-none}"
     printf -- '- **Auto-merge allowed:** %s\n' "$auto"
     if [[ ${#reasons[@]} -gt 0 ]]; then

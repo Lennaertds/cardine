@@ -109,28 +109,38 @@ Base branch: main"
     local gate="${SELF_DIR}/cardine-review-gate.sh"
     started="$(date +%s)"
     events="$(mktemp "${TMPDIR:-/tmp}/cardine-review.XXXXXX")"
+    # The terminal gets one line; the event stream and the full text go into
+    # the log. --verbose keeps the old behaviour for debugging.
     # The DeepInfra route lives in the shared patch, not in any profile: without
     # it the reviewer falls back to the bundled DeepSeek catalog and the
     # DeepInfra key is rejected (AUTH, measured 2026-12-11).
     local shared="${DSH_HOME:-$HOME/.dsh}/shared/models.patch.yml"
     [[ -f "$shared" ]] || die "no shared model patch at $shared — the reviewer would use the wrong provider"
-    # --json: the event stream is what proves the reviewer actually ran
-    # something. The final text event is the answer, so stdout stays readable.
+    # Plain text on stdout, not --json: the --json projection caps every event
+    # at 8 KiB and truncates exactly the diffs the reviewer spent calls on
+    # (measured 2026-12-11: "truncated":true on the PR diff). The gate counts
+    # tool calls from the `tool_call` card by default, not from that stream.
     out="$(cd "$REPO_ROOT" && dsh --profile "$PROFILE_NAME" \
         --patch "$shared" \
-        --patch "$dir/reviewer.patch.yml" --json - <<<"$task" 2>&1)" || rc=$?
+        --patch "$dir/reviewer.patch.yml" - <<<"$task" 2>&1)" || rc=$?
     ended="$(date +%s)"
     printf '%s\n' "$out" >"$events"
-    say "$out"
-    ( write_log "$pr" "$dry" "$task" "$out" "$rc" "$((ended - started))" )
+    [[ "${VERBOSE:-0}" == 1 ]] && say "$out"
+    ( write_log "$pr" "$dry" "$task" "$out" "$rc" "$((ended - started))" "$events" )
+    local status_line
+    status_line="$(grep -E '^STATUS: (MERGED|REJECTED|APPROVED)' <<<"$out" | tail -1 || true)"
+    say "${status_line:-STATUS: (none)}"
     local log_path="$REPO_ROOT/docs/work/reviews/$(ls -t "$REPO_ROOT/docs/work/reviews" | grep -- "-pr${pr}.md$" | head -1)"
     # The deterministic half: tool-call count plus the gate run on the host.
     # It never touches the branch; it only decides whether an automatic merge
     # is allowed, and the caller reads that from its exit code.
-    if bash "$gate" "$((ended - started))" "$log_path" "$events" "$log_path"; then
+    local gate_rc=0 why
+    bash "$gate" "$((ended - started))" "$log_path" "$events" "$log_path" || gate_rc=$?
+    why="$(sed -n '/^Blocking:/,/^```/p' "$log_path" | grep '^- ' | head -2 | tr '\n' ' ')"
+    if [[ "$gate_rc" -eq 0 ]]; then
         say "gate: auto-merge allowed"
     else
-        say "gate: automatic merge NOT allowed — see the Gate block in the log"
+        say "gate: NO auto-merge — ${why:-see the Gate block in the log}"
     fi
     rm -f "$events"
     if [[ "$rc" -ne 0 ]]; then
@@ -164,7 +174,7 @@ Base branch: main"
 # and a false one can be spotted later. The log is the transcript, not a
 # summary: nothing is rewritten on the way in.
 write_log() {
-    local pr="$1" dry="$2" task="$3" out="$4" rc="$5" secs="$6"
+    local pr="$1" dry="$2" task="$3" out="$4" rc="$5" secs="$6" events="${7:-}"
     local log_dir="$REPO_ROOT/docs/work/reviews"
     local stamp log verdict
     stamp="$(date -u +%Y-%m-%dT%H-%M-%SZ)"
@@ -181,6 +191,9 @@ write_log() {
         printf -- '- **Verdict:** %s\n\n' "${verdict:-none}"
         printf '## Task handed to the reviewer\n\n```\n%s\n```\n\n' "$task"
         printf '## Transcript\n\n```\n%s\n```\n' "$out"
+        if [[ -n "$events" && -f "$events" ]]; then
+            printf '\n## Event stream (--json)\n\n```jsonl\n%s\n```\n' "$(cat "$events")"
+        fi
     } >"$log"
     say "log: ${log#"$REPO_ROOT"/}" >&2
 }
