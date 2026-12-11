@@ -417,9 +417,14 @@ cmd_from_transcript() {
     [[ -s "$dir/pr${pr}.request" ]] || die "no request for PR #$pr — run: $0 request $pr first"
     [[ -f "$dir/pr${pr}.transcript" ]] || die "no transcript yet at $dir/pr${pr}.transcript — the reviewer has not written its answer"
     out="$(cat "$dir/pr${pr}.transcript")"
-    ( write_log "$pr" "$dry" "$(cat "$dir/pr${pr}.request")" "$out" "$rc" 0 "" "$(pr_base "$pr")" )
     local log_path
-    log_path="$REPO_ROOT/docs/work/reviews/$(ls -t "$REPO_ROOT/docs/work/reviews" | grep -- "-pr${pr}.md$" | head -1)"
+    if [[ "$act" -eq 0 ]]; then
+        # --no-act: write log to /tmp so the working tree stays clean
+        log_path="$(mktemp "/tmp/cardine-review-pr${pr}-noact.XXXXXX.md")"
+    else
+        ( write_log "$pr" "$dry" "$(cat "$dir/pr${pr}.request")" "$out" "$rc" 0 "" "$(pr_base "$pr")" )
+        log_path="$REPO_ROOT/docs/work/reviews/$(ls -t "$REPO_ROOT/docs/work/reviews" | grep -- "-pr${pr}.md$" | head -1)"
+    fi
     local gate_rc=0 final_status line
     bash "$SELF_DIR/cardine-review-gate.sh" 0 "$log_path" - "$log_path" || gate_rc=$?
     final_status="$(grep -E '^STATUS: (MERGED|REJECTED|APPROVED)' <<<"$out" | tail -1 | sed 's/^STATUS: \([A-Z]*\).*/\1/' || true)"
@@ -433,7 +438,6 @@ cmd_from_transcript() {
     say "${final_status:-STATUS: (none)}"
     say "decision: $line"
     if [[ "$act" -eq 0 ]]; then
-        printf -- '- **Action taken:** none (--no-act)\n' >>"$log_path"
         [[ "$final_status" == REJECTED ]] && return 1
         [[ "$line" == merge\ real\ * ]] && return 0
         return 3

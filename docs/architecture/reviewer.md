@@ -154,5 +154,5 @@ Fewer than 3 tool calls blocks the merge regardless of the verdict.
 |---|---|---|
 | `git-sync` — commit/branch/push decided from evidence instead of judgement | the reviewer has not run end to end yet; one moving part at a time | after the first real review |
 | The reviewer posting its own comment on `REJECTED` from the sibling path | needs a write path the sibling does not have today; the runner has `gh` already | if the comment flow proves annoying |
-| A watchdog script that polls `tmp/review/` for new `.waiting` files and auto-starts `cardine-review-pr.sh from-transcript <n>` | the manual sibling path works first; automation is a layer on top | when you want fully automated reviews again |
+| A watchdog script that polls `tmp/review/` for new `.waiting` files and auto-starts `cardine-review-pr.sh from-transcript <n> --no-act` | the manual sibling path works first; automation is a layer on top | when you want fully automated reviews again |
 | A systemd user service that starts the reviewer without Zed | sibling-in-Zed is enough and keeps one start path | if you want it from a terminal only |
