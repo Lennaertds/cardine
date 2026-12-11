@@ -12,8 +12,10 @@
 ## Status
 
 - **Branch:** `feat/llm-gateway-daemon` (PR #15)
-- **State:** implemented. The daemon runs as a systemd user service. A dry-run
-  review is the remaining proof.
+- **State:** implemented. Measured 2026-12-11 17:13Z: `auto 15 --dry-run` got a
+  real `REJECTED` back and `make check` was green. The round after that
+  narrows the socket to review tasks, rate-limits it, and tests both in
+  `make check`.
 - **What this replaces:** the manual Zed-sibling reviewer path for automated
   reviews. The sibling path stays as a fallback for humans.
 
@@ -248,7 +250,7 @@ No changes. The pure function already handles all verdicts and gate exits.
 2. Agent runs: cardine-review-pr.sh auto <n> [--dry-run]
    a. Writes tmp/review/pr<n>.request
    b. Reads PR diff: gh pr diff <n>
-   c. Runs make check (on the host, in the cage)
+   c. The gate runs `make check` after the verdict. The prompt does not include it.
    d. Builds prompt:
       [pr-reviewer.md content]
       PR number: <n>
@@ -290,11 +292,11 @@ No changes. The pure function already handles all verdicts and gate exits.
 |--------|-----------|
 | Agent reads the API key | The key is in `~/.dsh/.env` which is masked to empty in the cage. The daemon reads it on the host; the agent only sees the socket. |
 | Agent calls arbitrary API endpoints | The socket accepts only `{"prompt": "..."}`. The daemon constructs the API call itself. No endpoint, model, or parameter is configurable from the socket. |
-| Key leaks via daemon crash or `ps` | The key is a bash variable, not a `curl` argument. On crash the process exits and the key is gone. systemd restarts it and the line is read again from `~/.dsh/.env`. |
+| Key leaks via daemon crash or `ps` | The listener reads `DEEPSEEK_API_KEY` from the env file inside one Python process and calls the API with urllib. The key is not in argv and not in the process environment. On crash the process exits. |
 | Socket hijacking | The socket lives at `~/.dsh/run/llm-gateway.sock`. The cage mounts it read-only. A process outside the cage could connect, but that process is on the host and could read `~/.dsh/.env` anyway. |
 | Agent sends huge prompts | The daemon rejects prompts longer than `MAX_PROMPT_LENGTH` (200k chars, default). |
 | Daemon logs the key | The daemon logs nothing containing `Authorization`, `Bearer`, or the value of the key. Only `connection from <pid>`, `response: <N> bytes`. |
-| Agent uses the gateway for non-review purposes | The gateway has no rate limiting per caller — that is a deliberate design choice. The agent already has model access via dsh; the gateway only gives it a second path when dsh cannot boot. The cost is the same. |
+| Agent uses the gateway for non-review purposes | A prompt must contain `PR number:`, `Base branch:` and `## PR diff`. Anything else is refused. At most 8 accepted reviews per hour (`LLM_GATEWAY_MAX_PER_HOUR`). Prompts that contain a private key, an `AKIA` key or a `ghp_` token are refused and not sent. |
 
 ## No-changes
 

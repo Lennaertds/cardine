@@ -25,6 +25,41 @@
 # It never merges anything; the caller does, as a separate explicit step.
 set -euo pipefail
 
+if [[ "${1:-}" == "--self-test" ]]; then
+    dir="$(mktemp -d /tmp/cardine-gate-XXXXXX)"
+    cat >"$dir/pr.request" <<'EOF'
+## PR diff
+diff --git a/packages/lab/llm-gateway-daemon b/packages/lab/llm-gateway-daemon
+diff --git a/packages/lab/cardine-review-gate.sh b/packages/lab/cardine-review-gate.sh
+EOF
+    cat >"$dir/pr.transcript" <<'EOF'
+## Findings
+none
+## Evidence
+make check exit 0
+STATUS: APPROVED | invented
+EOF
+    : >"$dir/log.md"
+    set +e
+    CARDINE_GATE_SKIP_MAKE=1 bash "$0" 0 "$dir/log.md" - "$dir/pr.transcript" --mode auto >/dev/null
+    rc=$?
+    set -e
+    [[ "$rc" -ne 0 ]] || { echo "cardine-review-gate: invented evidence was accepted" >&2; exit 1; }
+    cat >"$dir/pr.transcript" <<'EOF'
+## Findings
+1. packages/lab/llm-gateway-daemon:1 — ok
+## Evidence
+- packages/lab/llm-gateway-daemon — read
+- packages/lab/cardine-review-gate.sh — read
+STATUS: APPROVED | ok
+EOF
+    : >"$dir/log.md"
+    CARDINE_GATE_SKIP_MAKE=1 bash "$0" 0 "$dir/log.md" - "$dir/pr.transcript" --mode auto >/dev/null
+    rm -rf "$dir"
+    echo "cardine-review-gate: self-test green"
+    exit 0
+fi
+
 mode="normal"
 args=()
 while (($#)); do
@@ -95,7 +130,13 @@ verdict_kind="$(sed -n 's/^STATUS: \([A-Z]*\).*/\1/p' <<<"$status_line")"
 # A red gate must say WHICH check is red: the last failing `[check]` line from
 # the output is the answer, the rest of the log is not.
 gate_rc=0
-gate_out="$(make check 2>&1)" || gate_rc=$?
+# The self-test sets this and uses a /tmp/cardine-gate-* transcript so a
+# nested `make check` cannot recurse. cmd_auto unsets the variable.
+if [[ "${CARDINE_GATE_SKIP_MAKE:-}" == 1 && "$transcript" == /tmp/cardine-gate-* ]]; then
+    gate_out="make check: skipped (self-test)"
+else
+    gate_out="$(make check 2>&1)" || gate_rc=$?
+fi
 gate_tail="$(tail -n 4 <<<"$gate_out")"
 if [[ "$gate_rc" -ne 0 ]]; then
     # The first failing make target is the answer: "make: *** [Makefile:166: lang]" -> lang.
@@ -121,14 +162,25 @@ if [[ "$mode" == "auto" ]]; then
     [[ "$has_evidence" -ge 1 ]] || reasons+=("transcript missing ## Evidence block")
     [[ "$has_status" -ge 1 ]] || reasons+=("transcript missing STATUS: line")
     evidence="$(sed -n '/^## Evidence/,/^STATUS:/p' "$transcript" 2>/dev/null || true)"
-    if ! grep -qE 'gh pr diff|make check|PR diff' <<<"$evidence"; then
-        reasons+=("evidence block does not reference the PR diff or make check")
-    fi
-    # Check that the prompt (from the request file) included the diff
+    # A heading plus the words "make check" is not evidence. The evidence
+    # block has to name files that are actually in this PR's diff.
     request="${transcript%.transcript}.request"
-    if [[ -f "$request" ]]; then
-        has_diff="$(grep -cE 'PR diff|^## PR diff' "$request" 2>/dev/null || true)"
-        [[ "$has_diff" -ge 1 ]] || reasons+=("request missing PR diff — the automated reviewer had no diff to judge")
+    if [[ ! -f "$request" ]]; then
+        reasons+=("request file missing — the automated reviewer had no diff to judge")
+    else
+        mapfile -t diff_files < <(grep -E '^diff --git ' "$request" | sed -E 's|^diff --git a/([^ ]+).*|\1|' | sort -u)
+        if [[ ${#diff_files[@]} -lt 1 ]]; then
+            reasons+=("request has no diff --git paths")
+        else
+            cited=0
+            local_f=""
+            for local_f in "${diff_files[@]}"; do
+                grep -qF -- "$local_f" <<<"$evidence" && cited=$((cited + 1))
+            done
+            need=1
+            [[ ${#diff_files[@]} -ge 2 ]] && need=2
+            [[ "$cited" -ge "$need" ]] || reasons+=("evidence cites ${cited} diff path(s); need ${need}")
+        fi
     fi
 elif [[ "${tool_calls:-0}" -lt 3 ]]; then
     reasons+=("only ${tool_calls:-0} tool calls — the reviewer ran neither diff nor gate")
@@ -136,11 +188,13 @@ fi
 [[ "$gate_rc" -eq 0 ]] || reasons+=("make check on the host exited ${gate_rc}")
 [[ "${errors:-0}" -eq 0 ]] || reasons+=("${errors} error event(s) in the run")
 [[ -n "$status_line" ]] || reasons+=("no STATUS line")
-{ [[ -z "$status_line" ]] || [[ "$verdict_kind" == MERGED || "$verdict_kind" == APPROVED ]]; } \
-    || reasons+=("verdict is ${verdict_kind}")
-
+# The verdict is not a gate failure. A clean REJECTED exits 0 so
+# review-decision.sh can say "reviewer rejected" instead of "the gate failed".
+# Auto-merge still requires APPROVED.
 auto="no"
-[[ ${#reasons[@]} -eq 0 ]] && auto="yes"
+if [[ ${#reasons[@]} -eq 0 && ( "$verdict_kind" == APPROVED || "$verdict_kind" == MERGED ) ]]; then
+    auto="yes"
+fi
 
 {
     printf '\n## Gate (host, deterministic)\n\n'
@@ -159,4 +213,6 @@ auto="no"
     printf '\n```\n%s\n```\n' "$gate_tail"
 } >>"$log"
 
-[[ "$auto" == "yes" ]] && exit 0 || exit 1
+# Exit 0 when the host checks passed, including a clean REJECTED.
+# Exit 1 when make check or the transcript structure failed.
+[[ ${#reasons[@]} -eq 0 ]] && exit 0 || exit 1

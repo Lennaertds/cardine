@@ -38,6 +38,7 @@ log() {
 load_key() {
     if [[ -n "${DEEPSEEK_API_KEY:-}" ]]; then
         API_KEY="$DEEPSEEK_API_KEY"
+        unset DEEPSEEK_API_KEY
         log INFO "key loaded from environment"
         return
     fi
@@ -70,6 +71,12 @@ load_key() {
 cleanup() {
     local status=$?
     trap - EXIT INT TERM
+    # Python is the foreground listener. Exit has to stop it, or `wait` in a
+    # parent (systemd, the self-test) blocks until the accept loop ends.
+    if [[ -n "${LISTENER_PID:-}" ]]; then
+        kill "$LISTENER_PID" 2>/dev/null || true
+        wait "$LISTENER_PID" 2>/dev/null || true
+    fi
     if [[ -S "$SOCKET" ]]; then
         rm -f "$SOCKET" 2>/dev/null || true
         log INFO "socket removed: $SOCKET"
@@ -78,94 +85,8 @@ cleanup() {
     exit "$status"
 }
 
-# Handle one connection: read JSON from stdin, call API, write response to stdout
-handle_request() {
-    local input prompt
-    input="$(cat)"
-    prompt="$(printf '%s' "$input" | python3 -c "
-import json,sys
-try:
-    d = json.loads(sys.stdin.read())
-    print(d.get('prompt', ''))
-except Exception:
-    pass
-" 2>/dev/null)" || prompt=""
-
-    if [[ -z "$prompt" ]]; then
-        printf '{"error":"missing or invalid prompt field"}\n'
-        return
-    fi
-
-    if [[ ${#prompt} -gt "$MAX_PROMPT_LENGTH" ]]; then
-        printf '{"error":"prompt too long: %d chars (max %d)"}\n' "${#prompt}" "$MAX_PROMPT_LENGTH"
-        return
-    fi
-
-    log INFO "sending request (${#prompt} chars) to $MODEL"
-
-    # Build the messages array for the chat completions API
-    # Write the JSON payload via a heredoc to Python to avoid shell quoting issues
-    local response rc=0 payload_file
-    payload_file="$(mktemp "${TMPDIR:-/tmp}/llm-gw-payload.XXXXXX")"
-    LLM_GW_MODEL="$MODEL" python3 >"$payload_file" -c '
-import json, os, sys
-payload = {
-    "model": os.environ["LLM_GW_MODEL"],
-    "messages": [{"role": "user", "content": sys.stdin.read()}],
-    "temperature": 0.1,
-    "max_tokens": 8192,
-}
-print(json.dumps(payload))
-' <<<"$prompt" 2>/dev/null || {
-        rm -f "$payload_file"
-        log ERROR "failed to build JSON payload"
-        printf '{"error":"failed to build JSON payload"}\n'
-        return
-    }
-    # The key is not an argv element. curl reads the header from a config
-    # fd, so /proc/<pid>/cmdline of that curl has no Authorization value.
-    # The cage has its own pid namespace; this keeps the key off `ps` too.
-    response="$(
-        exec 3<<<"header = \"Authorization: Bearer ${API_KEY}\""
-        curl -s -w '\n%{http_code}' --max-time 180 \
-            --config /dev/fd/3 \
-            -H "Content-Type: application/json" \
-            -d "@${payload_file}" \
-            "$API_URL" 2>/dev/null
-    )" || rc=$?
-    rm -f "$payload_file"
-
-    local http_code
-    http_code="$(tail -1 <<<"$response")"
-    local body
-    body="$(sed '$d' <<<"$response")"
-
-    if [[ "$rc" -ne 0 ]] || [[ "$http_code" != 2* ]]; then
-        log ERROR "API call failed: http=$http_code, curl_exit=$rc"
-        printf '{"error":"API call failed (HTTP %s, curl exit %d)"}\n' "$http_code" "$rc"
-        return
-    fi
-
-    local text
-    text="$(printf '%s' "$body" | python3 -c "
-import json,sys
-try:
-    d = json.loads(sys.stdin.read())
-    choice = d['choices'][0]
-    content = choice['message']['content']
-    print(content)
-except Exception as e:
-    print(str(e), file=sys.stderr)
-    sys.exit(1)
-" 2>/dev/null)" || {
-        log ERROR "failed to parse API response"
-        printf '{"error":"failed to parse API response"}\n'
-        return
-    }
-
-    log INFO "response received (${#text} chars)"
-    printf '{"text":%s}\n' "$(printf '%s' "$text" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))')"
-}
+# The listener (Python, below) calls the API. There is no --handle child:
+# a second bash process would re-read the key on every request.
 
 # Start the daemon
 start_daemon() {
@@ -182,19 +103,61 @@ start_daemon() {
     printf '%s\n' "$$" >"$PIDFILE"
     trap cleanup EXIT INT TERM
 
-    # Python is the listener: Debian's nc lists -e and then rejects it, and
-    # curl --unix-socket speaks HTTP, which nc/socat would hand to --handle
-    # as raw bytes. This process accepts one HTTP request (or one raw JSON
-    # blob), passes only the body to --handle, and writes an HTTP response
-    # when the client sent HTTP.
+    # One process holds the key. It is read from the env file inside Python,
+    # not passed in argv and not left in this shell. urllib sends the header,
+    # so no curl child has it in /proc/pid/cmdline either.
     log INFO "using Python socket server"
     rm -f "$SOCKET"
-    LLM_GW_SOCK="$SOCKET" LLM_GW_BIN="$0" python3 -u - >>"${LOG_DIR}/daemon.log" 2>&1 <<'PY'
-import json, os, socket, subprocess
+    # Python reads the key from a file. If this process only had it in the
+    # environment, copy it to a 0600 file and drop the variable first.
+    if [[ ! -f "$DSH_ENV" ]] || ! grep -qE '^[[:space:]]*(export[[:space:]]+)?DEEPSEEK_API_KEY=' "$DSH_ENV"; then
+        KEY_FILE="$(mktemp "${TMPDIR:-/tmp}/llm-gw-key.XXXXXX")"
+        chmod 600 "$KEY_FILE"
+        printf 'DEEPSEEK_API_KEY=%s\n' "$API_KEY" >"$KEY_FILE"
+        DSH_ENV="$KEY_FILE"
+    fi
+    unset API_KEY
+    unset DEEPSEEK_API_KEY || true
+    LLM_GW_SOCK="$SOCKET" \
+    LLM_GW_ENV="$DSH_ENV" \
+    LLM_GW_MODEL="$MODEL" \
+    LLM_GW_URL="$API_URL" \
+    LLM_GW_DRY="${LLM_GATEWAY_DRY:-0}" \
+    LLM_GW_MAX="${LLM_GATEWAY_MAX_PER_HOUR:-8}" \
+    LLM_GW_MAX_PROMPT="$MAX_PROMPT_LENGTH" \
+    python3 -u - >>"${LOG_DIR}/daemon.log" 2>&1 <<'PY' &
+import json, os, re, socket, time, urllib.error, urllib.request
 
 sock_path = os.environ["LLM_GW_SOCK"]
-handle = os.environ["LLM_GW_BIN"]
+MODEL = os.environ["LLM_GW_MODEL"]
+API_URL = os.environ["LLM_GW_URL"]
+DRY = os.environ.get("LLM_GW_DRY", "0") == "1"
+MAX_PER_HOUR = int(os.environ.get("LLM_GW_MAX", "8"))
+MAX_PROMPT = int(os.environ.get("LLM_GW_MAX_PROMPT", "200000"))
 MAX_BODY = 2_000_000
+SECRET = re.compile(
+    r"-----BEGIN [A-Z ]*PRIVATE KEY-----|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}"
+)
+
+
+def load_key(path):
+    key = ""
+    with open(path, "r", encoding="utf-8") as fh:
+        for raw in fh:
+            line = raw.strip()
+            if line.startswith("export "):
+                line = line[len("export "):]
+            if line.startswith("DEEPSEEK_API_KEY="):
+                key = line.split("=", 1)[1].strip()
+                if len(key) >= 2 and key[0] == key[-1] and key[0] in "\"'":
+                    key = key[1:-1]
+    if not key:
+        raise SystemExit("llm-gateway-daemon: DEEPSEEK_API_KEY missing in " + path)
+    return key
+
+
+API_KEY = load_key(os.environ["LLM_GW_ENV"])
+hits = []
 
 os.makedirs(os.path.dirname(sock_path), exist_ok=True)
 try:
@@ -266,6 +229,63 @@ def send_response(conn, payload, http):
     conn.sendall(head + payload)
 
 
+def reject_reason(prompt):
+    if not isinstance(prompt, str) or not prompt:
+        return "missing or invalid prompt field"
+    if len(prompt) > MAX_PROMPT:
+        return "prompt too long: %d chars (max %d)" % (len(prompt), MAX_PROMPT)
+    if SECRET.search(prompt):
+        return "prompt contains a secret; it was not sent to the API"
+    if "PR number:" not in prompt or "Base branch:" not in prompt or "## PR diff" not in prompt:
+        return "prompt is not a review task"
+    now = time.time()
+    while hits and now - hits[0] > 3600:
+        hits.pop(0)
+    if len(hits) >= MAX_PER_HOUR:
+        return "rate limit: %d reviews per hour" % MAX_PER_HOUR
+    hits.append(now)
+    return None
+
+
+def call_model(prompt):
+    if DRY:
+        return {"text": "dry-ok"}
+    payload = json.dumps({
+        "model": MODEL,
+        "messages": [{"role": "user", "content": prompt}],
+        "temperature": 0.1,
+        "max_tokens": 8192,
+    }).encode("utf-8")
+    req = urllib.request.Request(
+        API_URL,
+        data=payload,
+        headers={
+            "Authorization": "Bearer " + API_KEY,
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=180) as resp:
+            raw = resp.read()
+            code = resp.status
+    except urllib.error.HTTPError as exc:
+        if exc.code in (401, 403):
+            return {"error": "api.deepinfra.com rejected the key (HTTP %d). DEEPSEEK_API_KEY in ~/.dsh/.env is sent to DeepInfra, not to api.deepseek.com." % exc.code}
+        return {"error": "API call failed (HTTP %d)" % exc.code}
+    except urllib.error.URLError as exc:
+        return {"error": "API call failed (%s)" % exc.reason}
+    if code < 200 or code >= 300:
+        return {"error": "API call failed (HTTP %d)" % code}
+    try:
+        data = json.loads(raw.decode("utf-8"))
+        text = data["choices"][0]["message"]["content"]
+    except (KeyError, IndexError, json.JSONDecodeError, UnicodeDecodeError):
+        return {"error": "failed to parse API response"}
+    print("response: %d chars" % len(text), flush=True)
+    return {"text": text}
+
+
 while True:
     conn, _ = server.accept()
     try:
@@ -275,38 +295,26 @@ while True:
             send_response(conn, b'{"error":"empty request"}\n', http)
             continue
         try:
-            proc = subprocess.run(
-                [handle, "--handle"],
-                input=body,
-                capture_output=True,
-                timeout=180,
-            )
-        except subprocess.TimeoutExpired:
-            send_response(conn, b'{"error":"handler timed out"}\n', http)
+            req = json.loads(body.decode("utf-8"))
+            prompt = req.get("prompt", "") if isinstance(req, dict) else ""
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            send_response(conn, b'{"error":"missing or invalid prompt field"}\n', http)
             continue
-        out = proc.stdout
-        if proc.returncode != 0 and not out.strip():
-            err = proc.stderr.decode("utf-8", "replace").strip().splitlines()
-            msg = err[-1] if err else "handler exit %d" % proc.returncode
-            out = json.dumps({"error": msg}).encode("utf-8")
-        send_response(conn, out or b'{"error":"empty handler response"}\n', http)
+        reason = reject_reason(prompt)
+        if reason:
+            print("rejected: %s" % reason, flush=True)
+            send_response(conn, (json.dumps({"error": reason}) + "\n").encode("utf-8"), http)
+            continue
+        print("sending request (%d chars)" % len(prompt), flush=True)
+        result = call_model(prompt)
+        send_response(conn, (json.dumps(result) + "\n").encode("utf-8"), http)
     except (socket.timeout, OSError) as exc:
         print("connection error: %s" % exc, flush=True)
     finally:
         conn.close()
 PY
-}
-
-# Handle one request (called by socat/nc for each connection)
-handle_connection() {
-    # cat, not `read`: a JSON body with no trailing newline makes read return
-    # 1 before the loop body runs, so the handler exited 0 with empty stdout.
-    local input
-    input="$(cat)"
-    if [[ -n "$input" ]]; then
-        # shellcheck disable=SC2119
-        handle_request <<<"$input"
-    fi
+    LISTENER_PID=$!
+    wait "$LISTENER_PID"
 }
 
 # Stop a running daemon
@@ -360,7 +368,9 @@ test_daemon() {
         die "daemon is not running"
     fi
     local response
-    response="$(printf '{"prompt":"Reply with exactly one word: hello"}' | \
+    response="$(printf '%s\n' \
+        'PR number: 0' 'Base branch: main' '## PR diff' \
+        'Reply with exactly one word: hello' | python3 -c 'import json,sys; print(json.dumps({"prompt": sys.stdin.read()}))' | \
         curl -s --unix-socket "$SOCKET" http://localhost/ --data-binary @- 2>/dev/null)" || {
         die "failed to connect to socket"
     }
@@ -416,13 +426,77 @@ SERVICEEOF
     say ""
     say "start: systemctl --user enable --now llm-gateway-daemon"
     say "logs: journalctl --user -u llm-gateway-daemon -f"
+    say "The cage binds the socket when the session starts. Open a new dsh or Zed session after the daemon is up."
+}
+
+# Offline checks: review-shaped prompts, secret refusal, rate limit, no key in environ.
+self_test() {
+    local tmp sock pid py logf
+    tmp="$(mktemp -d "${TMPDIR:-/tmp}/cardine-gw.XXXXXX")"
+    mkdir -p "$tmp/dsh"
+    printf 'DEEPSEEK_API_KEY=%s\n' 'self-test-key-not-a-secret' >"$tmp/dsh/.env"
+    chmod 600 "$tmp/dsh/.env"
+    sock="$tmp/llm-gateway.sock"
+    logf="$tmp/daemon.log"
+    DSH_HOME="$tmp/dsh" \
+        LLM_GATEWAY_SOCKET_DIR="$tmp" \
+        LLM_GATEWAY_DRY=1 \
+        LLM_GATEWAY_MAX_PER_HOUR=2 \
+        "$0" >"$logf" 2>&1 &
+    pid=$!
+    local i
+    for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+        [[ -S "$sock" ]] && break
+        sleep 0.1
+    done
+    if [[ ! -S "$sock" ]]; then
+        echo "self-test: socket missing" >&2
+        cat "$logf" >&2 || true
+        kill "$pid" 2>/dev/null || true
+        exit 1
+    fi
+    py="$(pgrep -P "$pid" python3 || true)"
+    [[ -n "$py" ]] || { echo "self-test: python listener missing" >&2; kill "$pid"; exit 1; }
+    if tr '\0' '\n' <"/proc/$pid/environ" | grep -q 'self-test-key-not-a-secret'; then
+        echo "self-test: key is in the daemon environ" >&2
+        kill "$pid"
+        exit 1
+    fi
+    if tr '\0' '\n' <"/proc/$py/environ" | grep -q 'self-test-key-not-a-secret'; then
+        echo "self-test: key is in the listener environ" >&2
+        kill "$pid"
+        exit 1
+    fi
+    if tr '\0' '\n' <"/proc/$py/cmdline" | grep -q 'self-test-key-not-a-secret'; then
+        echo "self-test: key is in the listener argv" >&2
+        kill "$pid"
+        exit 1
+    fi
+    call() {
+        python3 -c 'import json,sys; print(json.dumps({"prompt": sys.stdin.read()}))' <<<"$1" | \
+            curl -s --unix-socket "$sock" http://localhost/ --data-binary @-
+    }
+    local out
+    out="$(call 'hello')"
+    grep -q 'not a review task' <<<"$out" || { echo "self-test: plain prompt was accepted: $out" >&2; kill "$pid"; exit 1; }
+    out="$(call $'PR number: 0\nBase branch: main\n## PR diff\n-----BEGIN PRIVATE KEY-----\n')"
+    grep -q 'secret' <<<"$out" || { echo "self-test: secret was accepted: $out" >&2; kill "$pid"; exit 1; }
+    local good=$'PR number: 0\nBase branch: main\n## PR diff\nfiles'
+    out="$(call "$good")"
+    grep -q 'dry-ok' <<<"$out" || { echo "self-test: review prompt failed: $out" >&2; kill "$pid"; exit 1; }
+    out="$(call "$good")"
+    grep -q 'dry-ok' <<<"$out" || { echo "self-test: second review failed: $out" >&2; kill "$pid"; exit 1; }
+    out="$(call "$good")"
+    grep -q 'rate limit' <<<"$out" || { echo "self-test: rate limit did not trip: $out" >&2; kill "$pid"; exit 1; }
+    kill "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+    rm -rf "$tmp"
+    echo "llm-gateway-daemon: self-test green"
 }
 
 case "${1:-}" in
-    --handle)
-        # A fresh process: the listener's shell has the key, this one does not.
-        load_key
-        handle_connection
+    --self-test)
+        self_test
         ;;
     --stop)
         stop_daemon

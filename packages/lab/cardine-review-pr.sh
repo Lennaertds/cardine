@@ -257,6 +257,7 @@ write_log() {
             printf '\n## Event stream (--json)\n\n```jsonl\n%s\n```\n' "$(cat "$events")"
         fi
     } >"$log"
+    REVIEW_LOG="$log"
     say "log: ${log#"$REPO_ROOT"/}" >&2
 }
 
@@ -437,7 +438,7 @@ cmd_auto() {
     # On the host, default to ~/.dsh/run/llm-gateway.sock.
     local socket="${CARDINE_LLM_SOCKET:-${HOME}/.dsh/run/llm-gateway.sock}"
     if [[ ! -S "$socket" ]]; then
-        die "LLM gateway not available ($socket) — start the daemon or use 'start' for the sibling path"
+        die "LLM gateway not available ($socket) — start the daemon, then open a new cage session if this one started first. Use 'start' for the sibling path."
     fi
 
     local base dir transcript prompt response json_text rc
@@ -487,13 +488,11 @@ except Exception as e:
 
     # Run the gate with --mode auto, writing the Gate block to a proper log file
     local gate_rc=0 log_path
-    # Write the review log first. write_log names it <stamp>-pr<n>.md.
-    # Match that suffix only: "-pr1" also matches -pr15.md.
     # Log the task, not the diff. The diff stays in the request file (gitignored).
-    # A diff quoted into docs/work/reviews breaks `make links` when its own
-    # code fences close the log's fence.
+    # write_log sets REVIEW_LOG; do not rediscover the file with ls.
+    unset CARDINE_GATE_SKIP_MAKE
     write_log "$pr" "$dry" "$task" "$(cat "$transcript")" 0 0 "" "$base"
-    log_path="$REPO_ROOT/docs/work/reviews/$(ls -t "$REPO_ROOT/docs/work/reviews" | grep -E -- "-pr${pr}\\.md$" | head -1)"
+    log_path="$REVIEW_LOG"
     bash "$SELF_DIR/cardine-review-gate.sh" 0 "$log_path" - "$transcript" --mode auto || gate_rc=$?
 
     # Run the decision and act
@@ -545,20 +544,20 @@ except Exception as e:
     esac
 }
 
-# Build the full prompt for the automated review: request text + diff + make check
+# The prompt is the task plus the diff. `make check` is not in it: the gate
+# runs that itself, and that run is the one that blocks a merge. A copy inside
+# the prompt is a second result the model can treat as the host gate.
 build_auto_prompt() {
     local pr="$1" base="$2" dry="$3"
-    local request_text diff_output gate_output
+    local request_text diff_output
     local dir
     dir="$(request_dir)"
 
     request_text="$(cat "$dir/pr${pr}.request" 2>/dev/null || echo "PR #${pr} (request file not found)")"
     diff_output="$(gh pr diff "$pr" 2>/dev/null || echo "failed to get diff")"
-    gate_output="$(make check 2>&1 || true)"
 
     printf '%s\n\n' "$request_text"
-    printf '## PR diff\n\n```\n%s\n```\n\n' "$diff_output"
-    printf '## Host make check output\n\n```\n%s\n```\n' "$gate_output"
+    printf '## PR diff\n\n```\n%s\n```\n' "$diff_output"
     if [[ "$dry" -eq 1 ]]; then
         printf '\n\nDRY RUN: inspect only. Answer STATUS: APPROVED or STATUS: REJECTED.\n'
     fi
