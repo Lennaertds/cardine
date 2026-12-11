@@ -1,5 +1,14 @@
 # Changelog — cardine-lab
 
+## Unreleased
+
+### Breaking
+- **Wide mode is removed.** `CARDINE_BWRAP_WIDE` makes `cardine-bwrap` exit,
+  `install-lab.sh --wide` exits, and a reinstall deletes the Zed server
+  `DeepSeek Harness (full)`. The profiles are `cardine` and `cardine-reviewer`
+  ([ADR 0021](../../docs/decisions/0021-the-only-profiles-are-cardine-and-cardine-reviewer.md)).
+  `make sandbox-wide` and `check-bwrap-wide.sh` are gone.
+
 ## [0.7.0] — 2026-11-30
 
 ### Breaking

@@ -33,9 +33,9 @@
 #
 # Knoppen (env, geen vlaggen — een kooi in een kooi erft niets):
 #   CARDINE_BWRAP_PROFILE=cardine   ro-oppervlak .dsh/.config/.jarvis, rw .local
-#   CARDINE_BWRAP_WIDE=1            heel $HOME open, geheimen ro (ADR 0020)
-#   CARDINE_BWRAP_READONLY=1        elke workspace-bind wordt --ro-bind (niet van de reviewer)
-# De reviewer zet de laatste twee; zie prompts/pr-reviewer-profile.patch.yml.
+#   CARDINE_BWRAP_WIDE              removed (ADR 0021); any value other than 0 exits
+#   CARDINE_BWRAP_READONLY=1        elke workspace-bind wordt --ro-bind
+# The reviewer profile is cardine plus its own AGENTS.md. It does not set WIDE.
 set -euo pipefail
 
 binds=()
@@ -107,9 +107,12 @@ MASK_SKIP_NAMES=(
 # DSH_PERMISSION_MODE=danger-full-access zet upstream sandbox en approval uit.
 unset DSH_PERMISSION_MODE CARDINE_BWRAP_ALLOW_SECRETS
 
-# Read by the chdir block before the wide bind is built; declare it here so
-# `set -u` cannot make it fatal.
-home_wide=0
+# Wide mode opened all of $HOME. It is gone (ADR 0021). A leftover Zed
+# "(full)" entry still exports the flag; refuse it instead of ignoring it.
+if [[ -n "${CARDINE_BWRAP_WIDE:-}" && "${CARDINE_BWRAP_WIDE}" != 0 ]]; then
+  echo "cardine-bwrap: CARDINE_BWRAP_WIDE is removed. Unset it. The profiles are cardine and cardine-reviewer." >&2
+  exit 1
+fi
 
 # ~/.dsh moet als ouder bestaan voordat we de geneste profiles-mount maken.
 mkdir -p "${HOME_DIR}/.dsh" 2>/dev/null || true
@@ -327,38 +330,19 @@ if [[ "${PWD:-}" != / ]]; then
       break
     fi
   done
-  if [[ "$chdir_ok" == 0 && "$home_wide" == 1 && "${PWD:-}/" == "${HOME_DIR%/}/"* ]]; then
-    chdir_ok=1
-  fi
   if [[ "$chdir_ok" == 1 ]]; then
     args+=(--chdir "$PWD")
   fi
 fi
 
-# Wide mode (ADR 0020): everything under $HOME is rw, secrets stay ro.
-#
-# Order matters and is the whole design: the $HOME bind goes first, the secret
-# re-binds go AFTER every rw bind (see the ro block below). A --ro-bind that
-# precedes a later --bind is silently defeated — measured 2026-11-29: a ro
-# ~/.gitconfig followed by --bind ~ left the host file writable.
-WIDE_SECRETS=(
-  "${HOME_DIR}/.gnupg"
-  "${HOME_DIR}/.aws"
-  "${HOME_DIR}/.netrc"
-  "${HOME_DIR}/.docker/config.json"
-  "${HOME_DIR}/.dsh/.env"
-)
-
 # Git doors (user request 2026-11-30; read-only + agent forward since 2026-12),
-# for EVERY cage variant: narrow (checks, make check), wide and the cardine
-# profile. ~/.ssh and ~/.gitconfig ro so ssh can read the keys and git has an
-# identity; the key itself is passphrase-protected and cannot be decrypted
-# non-interactively in the cage (no ssh-askpass), so the socket of a host
-# ssh-agent that holds a key is forwarded as the ONLY way to sign — a commit
-# signature as much as a push. Key material stays in the agent; the cage gets a
-# socket. A socket that carries no key is not forwarded, and one without a key
-# is never inherited: a stale agent must fail loudly, not sign nothing.
-# These ro_binds are resolved last, so wide mode's --bind $HOME cannot undo them.
+# for every cage: the narrow checks and the cardine profile. ~/.ssh and
+# ~/.gitconfig ro so ssh can read the keys and git has an identity; the key
+# itself is passphrase-protected and cannot be decrypted non-interactively in
+# the cage (no ssh-askpass), so the socket of a host ssh-agent that holds a key
+# is forwarded as the only way to sign — a commit signature as much as a push.
+# Key material stays in the agent; the cage gets a socket. A socket that
+# carries no key is not forwarded, and one without a key is never inherited.
 for git_ro in "${HOME_DIR}/.ssh" "${HOME_DIR}/.gitconfig"; do
   [[ -e "$git_ro" ]] && ro_binds+=("$git_ro" "$git_ro")
 done
@@ -384,28 +368,12 @@ else
   args+=(--unsetenv SSH_AUTH_SOCK)
 fi
 
-if [[ "${CARDINE_BWRAP_WIDE:-0}" == 1 ]]; then
-  add_dirs "${HOME_DIR}"
-  args+=(--bind "${HOME_DIR}" "${HOME_DIR}")
-  # Deliberately NOT in workspaces[]: that set drives the .env find, and a
-  # find over all of $HOME on every launch is seconds of work.
-  home_wide=1
-  for secret in "${WIDE_SECRETS[@]}"; do
-    [[ -e "$secret" ]] && ro_binds+=("$secret" "$secret")
-  done
-fi
-
-# Cardine single profile (specs/cardine-profile.md). The write surface is the
+# Cardine profile (specs/cardine-profile.md). The write surface is the
 # caller's workspace bind (dsh mounts ~/Documents via --bind); on top of that a
 # fixed ro surface (.dsh, .config, .jarvis) and two rw home dirs (.local, go).
-# Exclusive with wide mode: two different write surfaces must not combine.
 if [[ -n "${CARDINE_BWRAP_PROFILE:-}" ]]; then
   if [[ "${CARDINE_BWRAP_PROFILE}" != "cardine" ]]; then
-    echo "bwrap: onbekende CARDINE_BWRAP_PROFILE '${CARDINE_BWRAP_PROFILE}' (verwacht: cardine)" >&2
-    exit 1
-  fi
-  if [[ "${CARDINE_BWRAP_WIDE:-0}" == 1 ]]; then
-    echo "bwrap: CARDINE_BWRAP_PROFILE en CARDINE_BWRAP_WIDE sluiten elkaar uit" >&2
+    echo "cardine-bwrap: unknown CARDINE_BWRAP_PROFILE '${CARDINE_BWRAP_PROFILE}' (expected: cardine)" >&2
     exit 1
   fi
   # rw home dirs — applied with the rw binds, before the ro block.

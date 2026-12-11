@@ -1,7 +1,7 @@
 # DSH sandbox — how the layers fit together
 
 > **Role:** the mental model of the harness: who decides what an agent may read, write and run, in which order, and how to tell which layer refused. Read this before changing a profile or the cage.
-> **Not here:** what to do with a specific error ([sandbox-troubleshoot](../how-to/sandbox-troubleshoot.md)); installing DSH/Zed ([zed-dsh](../how-to/zed-dsh.md)); the decisions themselves ([0007](../decisions/0007-tool-approval-is-a-workspace-allowlist-and-the-shell-runs-under-bwrap.md), [0016](../decisions/0016-secrets-live-outside-the-repos-and-the-filesystem-tools-are-closed.md), [0017](../decisions/0017-the-agent-writes-in-the-cage-and-the-fs-write-tools-are-off.md), [0020](../decisions/0020-the-wide-profile-gets-a-wider-cage-and-read-open-secrets.md)).
+> **Not here:** what to do with a specific error ([sandbox-troubleshoot](../how-to/sandbox-troubleshoot.md)); installing DSH/Zed ([zed-dsh](../how-to/zed-dsh.md)); the decisions themselves ([0007](../decisions/0007-tool-approval-is-a-workspace-allowlist-and-the-shell-runs-under-bwrap.md), [0016](../decisions/0016-secrets-live-outside-the-repos-and-the-filesystem-tools-are-closed.md), [0017](../decisions/0017-the-agent-writes-in-the-cage-and-the-fs-write-tools-are-off.md), [0021](../decisions/0021-the-only-profiles-are-cardine-and-cardine-reviewer.md)).
 >
 > **The reviewer has its own copy of this model, with its own cage knobs and the
 > API-key rule:** [reviewer.md](reviewer.md). If a statement here and there
@@ -36,10 +36,10 @@ Zed ─► dsh server ─► profile (policy) ─► tool ─► cardine-bwrap (
 }
 ```
 
-- **The server name is the only "profile" Zed knows.** Several entries may share one `--profile`; the env makes them behave differently (`(full)` and `DeepSeek Harness` both run `acp`).
+- **The server name is the only "profile" Zed knows.** The entries are `DeepSeek Harness (cardine)` and `DeepSeek Harness (cardine-reviewer)`. There is no `(full)` entry.
 - **Env is read at process spawn.** Editing settings does nothing to a running server: `pkill -f "bin/dsh"` and the next prompt spawns a fresh one.
 - `~/.config/zed/settings.json` is a **symlink** into `~/sync/dotfiles/`. Edit the dotfiles file.
-- **No sandbox mode in this repo leaves the cage.** `cardine-bwrap` unsets `DSH_PERMISSION_MODE`, `install-lab.sh` never writes `danger-full-access` (wide mode is `workspace-write` + `CARDINE_BWRAP_WIDE=1`), and `make check` fails if the generator asks for it. The cage is the only thing that widens.
+- **No sandbox mode in this repo leaves the cage.** `cardine-bwrap` unsets `DSH_PERMISSION_MODE`, `install-lab.sh` never writes `danger-full-access`, and `make check` fails if the generator asks for it. `CARDINE_BWRAP_WIDE` is refused ([0021](../decisions/0021-the-only-profiles-are-cardine-and-cardine-reviewer.md)).
 
 ## Layer 2 — dsh and the profile
 
@@ -88,13 +88,13 @@ Tools run in the **dsh host process**; only the shell route goes through the run
 | ordinary `/dev/*` device nodes | `--dev /dev` then **re-bound from the host** (a bare `--dev` in the user namespace mknod's them as `nobody`) |
 | `.env`, `*.pem`, `id_*` inside the workspace | masked with a read-only empty file (skipped in `.venv`, `node_modules`, `site-packages`: pip unlinks before writing, and a mask breaks `rm -rf .venv`) |
 
-**Wide mode** (`CARDINE_BWRAP_WIDE=1`, ADR 0020): bind all of `$HOME` read-write, then re-bind `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.netrc`, `~/.docker/config.json`, `~/.dsh/.env` **read-only on top**. Read everything, write `$HOME`, write no secret, write nothing outside `$HOME`.
+Wide mode is removed. `CARDINE_BWRAP_WIDE` set to anything other than `0` makes `cardine-bwrap` exit ([0021](../decisions/0021-the-only-profiles-are-cardine-and-cardine-reviewer.md)).
 
 **How to tell which layer refused**, in one command each:
 
 ```bash
 grep -c bwrap /proc/self/mountinfo      # 0 = no cage at all (a config bug, not a policy)
-test -w ~/Documents && echo open        # is the cage wide?
+test -w ~/Documents && echo open        # is ~/Documents mounted writable?
 ```
 
 - `0` → layer 1–3 is wrong; `make check` will say so.
@@ -107,18 +107,15 @@ test -w ~/Documents && echo open        # is the cage wide?
 
 | Script | Proves |
 |--------|--------|
-| `check-bwrap-secrets.sh` | the **narrow** cage: writes land, secrets do not, no sibling visibility. Always pinned `CARDINE_BWRAP_WIDE=0`. |
-| `check-secrets.sh` | read boundary + no secret in git. Pinned narrow for the same reason. |
-| `check-bwrap-wide.sh` | the **wide** cage: `$HOME` open, `/usr` closed, a secret readable **and not writable**, plus a counter-check that without the flag `$HOME` is closed. |
-
-Pinning is deliberate: a check that measures the narrow cage must not inherit the wide flag from the session it runs in, or `make check` inside a `(full)` session reports the wide mode's *intent* as a failure.
+| `check-bwrap-secrets.sh` | the narrow cage: writes land, secrets do not, no sibling visibility. Unsets `CARDINE_BWRAP_WIDE` so a leftover `(full)` session does not make the wrapper exit. |
+| `check-secrets.sh` | read boundary + no secret in git. Unsets the same flag. |
 
 ## Installing: `install-lab.sh`
 
 Generates `~/.dsh/profiles/<name>/cordis.patch.yml`, the linked plugin deps, the shared
-`models.patch.yml`, and the Zed `agent_servers` entry. `--wide` switches
-`SANDBOX_MODE`/`APPROVAL_POLICY`/`TOOL_WRITE` through one template so the tight and the wide
-profile cannot drift apart.
+`models.patch.yml`, and the Zed `agent_servers` entry. A reinstall deletes
+`DeepSeek Harness (full)`. `--wide` exits. The reviewer profile is not generated
+here; `cardine-review-pr.sh setup` copies the cardine profile and adds its `AGENTS.md`.
 
 Two rules that came out of failures:
 
@@ -129,8 +126,6 @@ Two rules that came out of failures:
 
 ## Where the layers disagree today
 
-- `workspace-write` scopes `tool-fs` `write`/`edit` to the workspace, while the wide cage lets the
-  **shell** write all of `$HOME`. Real, and unresolved.
 - `lib/dsh-schema.sh` searches `@deepseek-ai/<domain>` as sibling packages; this install nests them
   under `@deepseek-ai/dsh/node_modules/@deepseek-ai/`. The probe silently finds nothing.
 
@@ -138,5 +133,4 @@ Two rules that came out of failures:
 
 | Extension | Why later | Ask when |
 |-----------|-----------|----------|
-| A cage scoped to `~/Documents` instead of `$HOME` | the shape is proven first with `$HOME`; a narrower root is a parameter of the same bind | when a second project root exists beside Cardine |
 | File tools that follow the cage instead of `workspace-write` | needs a decision about what "the workspace" means once there are several | when an agent asks to write outside the workspace with `write`/`edit` |

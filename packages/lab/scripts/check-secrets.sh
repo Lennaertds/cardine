@@ -125,7 +125,8 @@ fi
 # fails. So first prove THAT the cage runs, and only then ~/.secrets.
 ###############################################################################
 # Same reason as check-bwrap-secrets.sh: this measures the NARROW cage, so it
-# must not inherit CARDINE_BWRAP_WIDE from a (full) session it runs in.
+# A leftover CARDINE_BWRAP_WIDE makes cardine-bwrap exit. This check does not
+# measure that refusal.
 unset CARDINE_BWRAP_WIDE
 unset CARDINE_BWRAP_PROFILE
 if [ -x "$LAB_DIR/cardine-bwrap" ] && command -v bwrap >"$NULL_SINK"; then

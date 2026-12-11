@@ -43,11 +43,9 @@ if ! command -v bwrap >"$NULL_SINK"; then
 fi
 [[ -x "$WRAP" ]] || { echo "check-bwrap-secrets: $WRAP is not executable" >&2; exit 1; }
 
-# This check is the proof for the NARROW cage: everything it measures (no
-# ~/.secrets, no .dsh/.env, no writes outside the workspace) is exactly what
-# wide mode opens on purpose. Run `make check` inside a (full) session and this
-# script inherits CARDINE_BWRAP_WIDE=1, then fails on the point of that mode.
-# Pin it off: the wide path needs its own checks (ADR 0020).
+# This check is the proof for the narrow cage: no ~/.secrets, no .dsh/.env,
+# no writes outside the workspace. A leftover CARDINE_BWRAP_WIDE makes
+# cardine-bwrap exit, so the flag stays off here.
 unset CARDINE_BWRAP_WIDE
 # The cardine profile (specs/cardine-profile.md) is a third cage variant. It
 # binds ~/.dsh ro with ~/.dsh/.env masked to an empty file, so the "not

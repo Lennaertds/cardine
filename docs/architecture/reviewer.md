@@ -97,8 +97,9 @@ file is deleted; `setup` removes any stale copy and prints the entry to use.
 For part of 2026-12-11 the reviewer overlay said `danger-full-access`: an
 uncaged process, startable by an agent, able to read `~/.dsh/.env` and every
 secret on the host. That mode is now **gone from this repo**: the generator
-never writes it, wide mode uses `workspace-write` + `CARDINE_BWRAP_WIDE=1`, and
-`make check` fails if it reappears. See [dsh-sandbox.md](dsh-sandbox.md).
+never writes it, and `make check` fails if it reappears. Wide mode is
+removed ([0021](../decisions/0021-the-only-profiles-are-cardine-and-cardine-reviewer.md)).
+See [dsh-sandbox.md](dsh-sandbox.md).
 
 ## How a review runs
 
