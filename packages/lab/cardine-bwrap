@@ -30,6 +30,13 @@
 # faalt eindigt rood. Er is geen stille terugval.
 #
 # Bewijs: make sandbox-check.
+#
+# Knoppen (env, geen vlaggen — een kooi in een kooi erft niets):
+#   CARDINE_BWRAP_PROFILE=cardine   ro-oppervlak .dsh/.config/.jarvis, rw .local
+#   CARDINE_BWRAP_WIDE=1            heel $HOME open, geheimen ro (ADR 0020)
+#   CARDINE_BWRAP_READONLY=1        elke workspace-bind wordt --ro-bind
+#   CARDINE_BWRAP_NO_AGENT=1        geen ssh-agent-socket (kan niets signen)
+# De reviewer zet de laatste twee; zie prompts/pr-reviewer-profile.patch.yml.
 set -euo pipefail
 
 binds=()
@@ -264,7 +271,14 @@ if [[ ${#binds[@]} -gt 0 ]]; then
       add_dirs "$parent"
     fi
     # Bind, niet een overlay: de write is de host-write (ADR 0017).
-    args+=(--bind "$src" "$dest")
+    # CARDINE_BWRAP_READONLY=1 makes every workspace read-only instead: the
+    # reviewer has no reason to write, and a cage that cannot write is one
+    # failure mode fewer. Same mount, --ro-bind.
+    if [[ "${CARDINE_BWRAP_READONLY:-0}" == 1 ]]; then
+      args+=(--ro-bind "$src" "$dest")
+    else
+      args+=(--bind "$src" "$dest")
+    fi
     workspaces["$dest"]=1
   done
 
@@ -353,22 +367,29 @@ done
 # English locale, so grepping its text took an empty agent for a keyed one.
 has_key() { [[ -S "$1" ]] && SSH_AUTH_SOCK="$1" ssh-add -l >/dev/null 2>&1; }
 ssh_sock=""
-if [[ -n "${SSH_AUTH_SOCK:-}" ]] && has_key "${SSH_AUTH_SOCK}"; then
-  ssh_sock="${SSH_AUTH_SOCK}"
-else
-  # "Last match wins" made the choice depend on glob order; the newest socket
-  # holding a key is the one that started last, which is what a user means.
-  while IFS= read -r cand; do
-    [[ -z "$cand" ]] && continue
-    has_key "$cand" && { ssh_sock="$cand"; break; }
-  done < <(command ls -1t "${HOME_DIR}"/.ssh/agent/s.* 2>/dev/null)
-fi
-if [[ -n "$ssh_sock" ]]; then
-  ro_binds+=("$ssh_sock" "$ssh_sock")
-  args+=(--setenv SSH_AUTH_SOCK "$ssh_sock")
-  echo "cardine-bwrap: ssh-agent ${ssh_sock}" >&2
-else
+# CARDINE_BWRAP_NO_AGENT=1: no socket at all. The reviewer never signs, so a
+# signature it cannot produce is a signature nobody can forge. Opt-out, not
+# opt-in: the dev agent always gets the socket (signing depends on it).
+if [[ "${CARDINE_BWRAP_NO_AGENT:-0}" == 1 ]]; then
   args+=(--unsetenv SSH_AUTH_SOCK)
+else
+  if [[ -n "${SSH_AUTH_SOCK:-}" ]] && has_key "${SSH_AUTH_SOCK}"; then
+    ssh_sock="${SSH_AUTH_SOCK}"
+  else
+    # "Last match wins" made the choice depend on glob order; the newest socket
+    # holding a key is the one that started last, which is what a user means.
+    while IFS= read -r cand; do
+      [[ -z "$cand" ]] && continue
+      has_key "$cand" && { ssh_sock="$cand"; break; }
+    done < <(command ls -1t "${HOME_DIR}"/.ssh/agent/s.* 2>/dev/null)
+  fi
+  if [[ -n "$ssh_sock" ]]; then
+    ro_binds+=("$ssh_sock" "$ssh_sock")
+    args+=(--setenv SSH_AUTH_SOCK "$ssh_sock")
+    echo "cardine-bwrap: ssh-agent ${ssh_sock}" >&2
+  else
+    args+=(--unsetenv SSH_AUTH_SOCK)
+  fi
 fi
 
 if [[ "${CARDINE_BWRAP_WIDE:-0}" == 1 ]]; then
@@ -411,7 +432,14 @@ if [[ -n "${CARDINE_BWRAP_PROFILE:-}" ]]; then
     ws_docs="${HOME_DIR}/Documents"
     if [[ -z "${workspaces[$ws_docs]+x}" ]]; then
       add_dirs "${HOME_DIR}"
-      args+=(--bind "$ws_docs" "$ws_docs")
+      # This is the write surface of the dev agent, and it is the bind that
+      # actually lands (the caller's --bind-try arrives before this one).
+      # The reviewer knob applies here too: nothing in its job writes.
+      if [[ "${CARDINE_BWRAP_READONLY:-0}" == 1 ]]; then
+        args+=(--ro-bind "$ws_docs" "$ws_docs")
+      else
+        args+=(--bind "$ws_docs" "$ws_docs")
+      fi
       workspaces["$ws_docs"]=1
     fi
   fi
@@ -463,7 +491,14 @@ if [[ ${#bind_try[@]} -gt 0 ]]; then
     dest="${bind_try[$((i + 1))]}"
     [[ -e "$src" ]] || continue
     add_dirs "${dest%/*}"
-    args+=(--bind "$src" "$dest")
+    # dsh mounts the workspace with --bind-try, not --bind: the reviewer knob
+    # has to be honoured here too, or it silently does nothing for the one
+    # path that matters (measured: wrote through a "read-only" cage).
+    if [[ "${CARDINE_BWRAP_READONLY:-0}" == 1 ]]; then
+      args+=(--ro-bind "$src" "$dest")
+    else
+      args+=(--bind "$src" "$dest")
+    fi
     workspaces["$dest"]=1
   done
 fi

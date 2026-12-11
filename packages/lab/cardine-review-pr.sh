@@ -37,18 +37,35 @@ REPO_ROOT="$(git -C "$SELF_DIR" rev-parse --show-toplevel 2>/dev/null || pwd)"
 say() { printf '%s\n' "$*"; }
 die() { printf 'cardine-review-pr: %s\n' "$*" >&2; exit 2; }
 
-# The reviewer may only run where it can do its job: write dsh's profile dir
-# (the boot writes cordis.yml there) and use gh/git/make. Inside the cage
-# neither is true and a reviewer invented 3 findings (measured twice on PR #6,
-# 2026-12-11). Test the property, not a side effect: an earlier /tmp-mount
-# probe failed on every caged shell, including a nested one started from a
-# host terminal, and rejected the working path.
+# Two different things, do not merge them:
+#   - the REVIEWER must run inside cardine-bwrap (read-only), so it has no more
+#     reach than the agent it judges;
+#   - the RUNNER must be able to start it, which needs a writable ~/.dsh (the
+#     dsh boot writes cordis.yml there). A cage cannot do that, so `review`
+#     starts from your terminal and `request` hands the work to a sibling
+#     started by Zed.
+# An uncaged reviewer was tried (danger-full-access, 2026-12-11) to get around
+# the second, and it is exactly the wrong trade: the reviewer would read
+# ~/.dsh/.env and every secret. The cage is the point, not the obstacle.
 reviewer_ready() {
     local dir="${DSH_HOME:-$HOME/.dsh}/profiles/${PROFILE_NAME}"
     if [[ -e "$dir" ]] && [[ ! -w "$dir" ]]; then
         die "cannot write $dir — run the reviewer from the host (the cage mounts ~/.dsh read-only)"
     fi
     command -v gh >/dev/null 2>&1 || die "gh not on PATH — the reviewer cannot read the PR"
+}
+
+# The reviewer must be caged. The overlay is the only thing that decides that,
+# and it was open once (danger-full-access) without anyone noticing. A static
+# check of the installed overlay: cheap, and it fails at review time, not in
+# production.
+check_reviewer_cage() {
+    local overlay="$1"
+    grep -qE '^\s+mode:\s*danger-full-access' "$overlay" \
+        && die "the reviewer overlay sets danger-full-access — the reviewer must run in cardine-bwrap (see prompts/pr-reviewer-profile.patch.yml)"
+    grep -q 'cardine-bwrap' "$overlay" \
+        || die "the reviewer overlay has no cardine-bwrap runner — the reviewer must run in the cage"
+    return 0
 }
 
 setup() {
@@ -82,6 +99,10 @@ EOF
     repo_esc="$(printf '%s\n' "$REPO_ROOT" | sed 's/[&\\]/\\&/g')"
     sed "s#\${REPO_ROOT}#${repo_esc}#g" "$OVERLAY" >"$dir/reviewer.patch.yml"
     say "wrote $dir/reviewer.patch.yml (repo: $REPO_ROOT)"
+    check_reviewer_cage "$dir/reviewer.patch.yml"
+    say "reviewer cage: cardine-bwrap, workspace read-only, no ssh-agent"
+    say "the launcher must pass the cage knobs as env (a nested cage inherits nothing):"
+    say '  "CARDINE_BWRAP_PROFILE": "cardine", "CARDINE_BWRAP_READONLY": "1", "CARDINE_BWRAP_NO_AGENT": "1"'
     [[ -f "$PROFILE_INSTRUCTIONS" ]] || die "reviewer instructions missing: $PROFILE_INSTRUCTIONS"
     cp "$PROFILE_INSTRUCTIONS" "$dir/AGENTS.md"
     say "wrote $dir/AGENTS.md (reviewer rules instead of the repo's)"
@@ -107,6 +128,7 @@ run_review() {
     # to the dev AGENTS.md. Compare, do not guess.
     cmp -s "$PROFILE_INSTRUCTIONS" "$dir/AGENTS.md" 2>/dev/null \
         || die "reviewer AGENTS.md missing or stale — run: $0 setup"
+    check_reviewer_cage "$dir/reviewer.patch.yml"
 
     # The base is the PR's own base branch, not a guess: a stacked PR (#8 on
     # feat/sandbox-git-doors) was reviewed against main and the reviewer would

@@ -2,6 +2,10 @@
 
 > **Role:** the mental model of the harness: who decides what an agent may read, write and run, in which order, and how to tell which layer refused. Read this before changing a profile or the cage.
 > **Not here:** what to do with a specific error ([sandbox-troubleshoot](../how-to/sandbox-troubleshoot.md)); installing DSH/Zed ([zed-dsh](../how-to/zed-dsh.md)); the decisions themselves ([0007](../decisions/0007-tool-approval-is-a-workspace-allowlist-and-the-shell-runs-under-bwrap.md), [0016](../decisions/0016-secrets-live-outside-the-repos-and-the-filesystem-tools-are-closed.md), [0017](../decisions/0017-the-agent-writes-in-the-cage-and-the-fs-write-tools-are-off.md), [0020](../decisions/0020-the-wide-profile-gets-a-wider-cage-and-read-open-secrets.md)).
+>
+> **The reviewer has its own copy of this model, with its own cage knobs and the
+> API-key rule:** [reviewer.md](reviewer.md). If a statement here and there
+> disagree, that file wins for the reviewer.
 
 ## The short version
 

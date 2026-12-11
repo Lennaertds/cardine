@@ -4,19 +4,37 @@
 #
 # The reviewer is a different role from the dev agent: the same repo, but a
 # body that must be read-only and must never sign, push or merge on a hunch.
-# No cage. The reviewer needs `gh` and `git` for its whole job and writes
-# nothing, so the runner buys nothing and costs everything: under
-# cardine-bwrap the shell cannot resolve proxies/agents and the docker socket
-# is bound at a path the cage cannot exec (measured 2026-12-11: `gh` and
-# `make` both unusable, the reviewer could only reject).
-# The bound is here instead: read-only tools + the prompt's "never change code".
+#
+# IT RUNS UNDER THE SAME CAGE AS THE AGENT. No exception, ever.
+# It was briefly `danger-full-access` (2026-12-11) because the cage at that
+# moment could not run `gh` or `make`; that excuse died with the cage fix in
+# PR #7, and the setting survived as a hole: an uncaged reviewer can read
+# ~/.dsh/.env and every secret on the host, spawned by an agent. User's words:
+# "WHY WOULD WE WANT A REVIEWER TO START IN DANGER_FULL_ACCESS? NO WAY."
+# So: cage first, and if a command cannot run inside the cage the review says
+# so (`gate: not run`) instead of buying the right to run by leaving the cage.
 - id: sandbox
   config:
-    mode: danger-full-access
-    runnerCommand: []
-    runnerFailureSignatures: []
+    # Same runner as the agent, with the reviewer's own knobs (see below) so
+    # the workspace is read-only and no ssh-agent socket is forwarded: the
+    # reviewer has no reason to sign anything, and a socket it does not have
+    # is one less way to publish a forged commit.
+    runnerCommand:
+      - ${REPO_ROOT}/packages/lab/cardine-bwrap
+    runnerFailureSignatures:
+      - 'bwrap: '
+# The two reviewer knobs are env, not config (a cage inside a cage inherits
+# nothing), so they belong in the launcher — the Zed entry's `env`:
+#   CARDINE_BWRAP_PROFILE=cardine       the agent's ro surface (.dsh, .config)
+#   CARDINE_BWRAP_READONLY=1            workspace read-only
+#   CARDINE_BWRAP_NO_AGENT=1            no ssh-agent socket
+# `cardine-review-pr.sh setup` prints this block; the runner refuses to review
+# if the reviewer is not in the cage at all (see check_reviewer_cage).
 
 # No file writes, no patches: the reviewer cannot "help".
+# This stays even though the cage makes writes fail anyway: two layers, and
+# the tool layer is the one that also stops the in-process fs tools, which the
+# cage does not cover (ADR 0016).
 - id: tool-fs
   config:
     read: true
