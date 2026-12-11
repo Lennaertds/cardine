@@ -40,14 +40,15 @@ REPO_ROOT="$(git -C "$SELF_DIR" rev-parse --show-toplevel 2>/dev/null || pwd)"
 say() { printf '%s\n' "$*"; }
 die() { printf 'cardine-review-pr: %s\n' "$*" >&2; exit 2; }
 
-# A fence longer than any backtick line in the text. The review log quotes
-# the task and the transcript; a diff inside a short ``` fence closes it, and
-# the links that leak out fail `make links`.
+# A fence longer than any opening backtick run in the text, including a
+# line like ```bash. The review log quotes the task and the transcript; a
+# short fence that a line inside can close makes `make links` fail.
 md_fence() {
-    local text="$1" n=3 line
+    local text="$1" n=3 line ticks
     while IFS= read -r line; do
-        if [[ "$line" =~ ^(\`+)$ ]]; then
-            (( ${#BASH_REMATCH[1]} >= n )) && n=$(( ${#BASH_REMATCH[1]} + 1 ))
+        if [[ "$line" =~ ^(\`+) ]]; then
+            ticks="${#BASH_REMATCH[1]}"
+            (( ticks >= n )) && n=$(( ticks + 1 ))
         fi
     done <<<"$text"
     printf '%*s' "$n" '' | tr ' ' '`'

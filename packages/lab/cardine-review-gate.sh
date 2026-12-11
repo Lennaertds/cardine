@@ -187,7 +187,12 @@ if [[ "$mode" == "auto" ]]; then
     # Instead, validate that the transcript has proper three-block structure.
     has_findings="$(grep -cE '^## Findings' "$transcript" 2>/dev/null || true)"
     has_evidence="$(grep -cE '^## Evidence' "$transcript" 2>/dev/null || true)"
-    has_status="$(grep -cE '^STATUS: (APPROVED|REJECTED|MERGED)' "$transcript" 2>/dev/null || true)"
+    # The verdict is the last line, set above. A STATUS quoted earlier is not one.
+    if [[ -n "$status_line" ]]; then
+        has_status=1
+    else
+        has_status=0
+    fi
     [[ "$has_findings" -ge 1 ]] || reasons+=("transcript missing ## Findings block")
     [[ "$has_evidence" -ge 1 ]] || reasons+=("transcript missing ## Evidence block")
     [[ "$has_status" -ge 1 ]] || reasons+=("transcript missing STATUS: line")
