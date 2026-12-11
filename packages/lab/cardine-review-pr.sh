@@ -146,7 +146,13 @@ Base branch: ${base}"
     # agent's cage DOES have it in its environment (that is how the agent
     # thinks), so exactly that one variable is handed over; everything else
     # (SSH_AUTH_SOCK, the rest of the env) stays with the caller.
-    [[ -n "${DEEPSEEK_API_KEY:-}" ]] || die "DEEPSEEK_API_KEY is not in this environment — start the reviewer from your terminal (or the agent's cage), not from a bare process"
+    # Not "you started it wrong": the key normally lives only inside the agent's
+    # cage (the dsh process that the Zed agent server started), so a plain
+    # terminal has no way to see it. Say where it can come from, in order.
+    [[ -n "${DEEPSEEK_API_KEY:-}" ]] || die "no DEEPSEEK_API_KEY in this environment — the reviewer cannot reach the model without it. Give this shell one of:
+  - ask the agent: 'run the reviewer for PR $pr' (its cage has the key);
+  - key file:  printf 'DEEPSEEK_API_KEY=%s\\n' '<key>' > ${DSH_HOME:-$HOME/.dsh}/.env && chmod 600 ${DSH_HOME:-$HOME/.dsh}/.env   (dsh reads it at boot; also fixes every other headless run);
+  - one shot:  DEEPSEEK_API_KEY=<key> bash $0 $pr"
     out="$(cd "$REPO_ROOT" && DEEPSEEK_API_KEY="$DEEPSEEK_API_KEY" \
         dsh --profile "$PROFILE_NAME" \
         --patch "$shared" \
