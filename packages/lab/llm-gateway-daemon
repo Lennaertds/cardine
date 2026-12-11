@@ -463,7 +463,11 @@ self_test() {
     local out
     out="$(call 'hello')"
     grep -q 'not a review task' <<<"$out" || { echo "self-test: plain prompt was accepted: $out" >&2; kill "$pid"; exit 1; }
-    out="$(call $'PR number: 0\nBase branch: main\n## PR diff\n-----BEGIN PRIVATE KEY-----\n')"
+    # Built in pieces so this source file does not contain a real key header.
+    # The review prompt includes the diff, and the daemon refuses that header.
+    local marker
+    marker="$(printf '%s%s%s' '-----BEGIN ' 'PRIVATE ' 'KEY-----')"
+    out="$(call "$(printf 'PR number: 0\nBase branch: main\n## PR diff\n%s\n' "$marker")")"
     grep -q 'secret' <<<"$out" || { echo "self-test: secret was accepted: $out" >&2; kill "$pid"; exit 1; }
     local good=$'PR number: 0\nBase branch: main\n## PR diff\nfiles'
     out="$(call "$good")"
