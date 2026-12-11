@@ -165,11 +165,12 @@ start_daemon() {
     log INFO "starting on $SOCKET"
     printf '%s\n' "$$" >"$PIDFILE"
 
-    # Listen on the socket. Prefer nc -U (OpenBSD netcat), then socat, then Python.
-    # nc -U is the simplest: listens on a Unix socket and forks for each connection.
-    if command -v nc &>/dev/null && nc -h 2>&1 | grep -q -- '-U'; then
-        # OpenBSD netcat with -U (Unix socket) and -k (keep listening)
-        log INFO "using nc -U (OpenBSD netcat)"
+    # Listen on the socket. Prefer nc -e (OpenBSD netcat with execute flag),
+    # then socat, then Python.
+    # Note: Debian/Ubuntu's OpenBSD netcat has -U but no -e (disabled for
+    # security). A silent fallback to Python handles both cases.
+    if command -v nc &>/dev/null && nc -h 2>&1 | grep -q -- '-e'; then
+        log INFO "using nc -e (OpenBSD netcat)"
         rm -f "$SOCKET"
         while true; do
             nc -U -l -k "$SOCKET" -e "$0 --handle" 2>>"${LOG_DIR}/daemon.log" || sleep 1
@@ -182,18 +183,10 @@ start_daemon() {
         log INFO "using ncat"
         ncat --listen --unixsock "$SOCKET" --keep-open --sh-exec "$0 --handle" 2>>"${LOG_DIR}/daemon.log"
     else
-        # Pure Python fallback
-        log WARN "no nc -U, socat, or ncat found — using Python listener"
+        log INFO "using Python socket server"
         rm -f "$SOCKET"
-        while true; do
-            # Use nc -U to listen (OpenBSD netcat supports -U for Unix sockets)
-            if command -v nc &>/dev/null && nc -h 2>&1 | grep -q -- '-U'; then
-                nc -U -l -k "$SOCKET" -e "$0 --handle" 2>>"${LOG_DIR}/daemon.log"
-            else
-                # Last resort: Python listener
-                log WARN "netcat with -U not found — using Python listener"
-                python3 -c "
-import json, os, socket, sys, subprocess
+        python3 -c "
+import json, os, socket, subprocess, sys
 
 sock_path = '${SOCKET}'
 os.makedirs(os.path.dirname(sock_path), exist_ok=True)
@@ -220,8 +213,6 @@ while True:
         conn.sendall(proc.stdout)
     conn.close()
 " 2>>"${LOG_DIR}/daemon.log"
-            fi
-        done
     fi
 }
 
