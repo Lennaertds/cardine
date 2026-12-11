@@ -121,8 +121,7 @@ Cage:  curl --unix-socket → sends prompt → receives model text
 
 The socket is bound read-only into the cage, exactly like `docker.sock` or
 `ssh-agent.sock`. The agent finds it at `$CARDINE_LLM_SOCKET` when the daemon
-is running. Full design:
-[llm-gateway-daemon.md](../work/specs/llm-gateway-daemon.md).
+is running. The review flow is in [reviewer.md](reviewer.md).
 
 ## Vocabulary you will see
 
@@ -138,7 +137,7 @@ is running. Full design:
 
 ## Where to go next
 
-- Reviewer: [reviewer.md](reviewer.md) · its work-in-progress: [reviewer-sibling.md](../work/specs/reviewer-sibling.md)
+- Reviewer: [reviewer.md](reviewer.md)
 - Gates and refusal messages: [dsh-sandbox.md](dsh-sandbox.md)
 - Why secrets are where they are: [0016](../decisions/0016-secrets-live-outside-the-repos-and-the-filesystem-tools-are-closed.md), [0017](../decisions/0017-the-agent-writes-in-the-cage-and-the-fs-write-tools-are-off.md)
 - The rule that ties this to behaviour: [AGENTS.md](../../AGENTS.md) *When you cannot see something*
