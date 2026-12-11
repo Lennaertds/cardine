@@ -38,7 +38,7 @@ The agent never sees the API key. Two paths get a review done:
 | **Automated** (LLM gateway) | `cardine-review-pr.sh auto <n>` → calls `llm-gateway-daemon` via Unix socket | Host daemon, never enters cage |
 | **Manual** (sibling) | `cardine-review-pr.sh start <n>` → human opens `cardine-reviewer` in Zed | Sibling's own dsh boot |
 
-Full design: [llm-gateway-daemon.md](../work/specs/llm-gateway-daemon.md).
+The first live automated reviews merged [#15](https://github.com/Lennaertds/cardine/pull/15) and [#16](https://github.com/Lennaertds/cardine/pull/16).
 
 ## The key: why it is not in the agent
 
@@ -110,8 +110,16 @@ Two paths, same protocol: request → transcript → gate → decide → act.
 
 ### Path A: Automated (LLM gateway) — `cardine-review-pr.sh auto <n>`
 
-Requires the LLM gateway daemon to be running on the host. The agent calls the
-model via a Unix socket — the key stays in the daemon, never enters the cage.
+Requires the LLM gateway daemon to be running on the host. Install it once,
+outside the cage: `bash packages/lab/llm-gateway-daemon --install`, then
+`systemctl --user enable --now llm-gateway-daemon`. The agent calls the model
+via a Unix socket — the key stays in the daemon, never enters the cage.
+
+The daemon accepts a prompt only when it contains `PR number:`, `Base branch:`
+and `## PR diff`. It refuses known secret shapes, and it allows at most 8
+successful calls per hour. The socket is mode `0600`. In auto mode a clean
+`REJECTED` exits 0 from the gate; a broken transcript or a red `make check`
+still exits 1.
 
 1. The agent runs `cardine-review-pr.sh auto <n> [--dry-run]`.
 2. The script reads the PR diff (`gh pr diff <n>`) and writes
@@ -163,6 +171,10 @@ stub transcript: `make check` green, merge still blocked).
 
 | Extension | Why later | Ask when |
 |---|---|---|
-| `git-sync` — commit/branch/push decided from evidence instead of judgement | the reviewer has not run end to end yet; one moving part at a time | after the first real review |
+| `git-sync` — commit/branch/push decided from evidence instead of judgement | review now merges on its own; deciding a commit from evidence is a separate rule | when the per-chat commit question should go |
 | The reviewer posting its own comment on `REJECTED` from the sibling path | needs a write path the sibling does not have today; the runner has `gh` already | if the comment flow proves annoying |
 | A systemd user service that starts the reviewer without Zed | sibling-in-Zed is enough and keeps one start path | if you want it from a terminal only |
+| Several gateway instances, one per model | one model is enough for reviews; the sibling path covers the rest | if the agent must call different models from inside the cage |
+| A token on the gateway socket | the socket is mode `0600` and owned by the user | if the socket is shared across users |
+| Gateway metrics | `journalctl` covers crashes | after the first month of automated reviews |
+| Streaming responses | the agent writes the transcript after the full response | if the API adds streaming-only models |
