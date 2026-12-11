@@ -36,7 +36,7 @@
 - Git writes (commit, push, branch cleanup) only after the user's "Do you want me to commit?" permission — see [Git](#git). A rejected permission lasts for the rest of the chat.
 - No new folder at the root or in `docs/` without asking.
 - Do not delete, move, or rewrite a file the user attached or named. If `make check` is red because of that file, say so and stop. Do not make the check green by removing it.
-- Do not write chain-of-thought, session transcripts, or working notes into the repo, including `docs/work/specs/`.
+- Do not write chain-of-thought, session transcripts, or working notes into the repo, including `docs/work/specs/`. Review logs in `docs/work/reviews/` are the exception: they are the run record, and [reviews/README.md](docs/work/reviews/README.md) says to commit them.
 - Do not call `mcp__jarvis__indexRepo` (breaks in the bwrap sandbox and leaves stale `.lock` files); if the index is missing, ask the user to run `make index`.
 - **`bron/pdfs/` is not in git** (166 MB, see [bron/pdfs/README.md](bron/pdfs/README.md)). Never `git add` that folder.
 
