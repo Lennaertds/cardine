@@ -49,9 +49,14 @@ skipf = {'LANGUAGE-MIGRATION.md', 'CHANGELOG.md'}
 # Paths that .gitignore keeps out of git: feed dumps, per-machine local.mk
 # profile extras and the per-week digest scratch dir (.w48/, kept as a backup
 # copy of the Dutch bronnen.md before a promote) are generated or local, never
-# repo English. Exact paths only: no pattern, so everything tracked is still
+# repo English. docs/work/reviews holds review transcripts (quotes, not
+# authored text). Exact paths only: no pattern, so everything tracked is still
 # scanned. A new scratch dir only belongs here when it is in .gitignore too.
-skip_rel = {'data/external', 'packages/structure/kit/profiles/extra', '.w48'}
+skip_rel = {'data/external', 'packages/structure/kit/profiles/extra', '.w48',
+           # The review logs are transcripts: they quote whatever the reviewer
+           # ran, including Dutch source files, so a Dutch hit there is a quote
+           # and never authored text. The rule itself is still scanned.
+           'docs/work/reviews'}
 for dirpath, dirnames, files in os.walk(root):
     rel = os.path.relpath(dirpath, root).replace(os.sep, '/')
     if rel in skip_rel or any(rel.startswith(r + '/') for r in skip_rel):

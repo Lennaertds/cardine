@@ -22,12 +22,54 @@
 - Do not read, show or commit secrets and `.env`; new variables only in the app's `.env.example`.
 - Do not copy anything from `data/raw/` or `data/runtime/` into code, tests, logs or answers.
 - Do not rewrite `bron/bronnen.md` or the snapshots in `bron/` (only add).
-- Do not commit or push unless asked.
+- Git writes (commit, push, branch cleanup) only after the user's "Do you want me to commit?" permission — see [Git](#git). A rejected permission lasts for the rest of the chat.
 - No new folder at the root or in `docs/` without asking.
 - Do not delete, move, or rewrite a file the user attached or named. If `make check` is red because of that file, say so and stop. Do not make the check green by removing it.
 - Do not write chain-of-thought, session transcripts, or working notes into the repo, including `docs/work/specs/`.
 - Do not call `mcp__jarvis__indexRepo` (breaks in the bwrap sandbox and leaves stale `.lock` files); if the index is missing, ask the user to run `make index`.
 - **`bron/pdfs/` is not in git** (166 MB, see [bron/pdfs/README.md](bron/pdfs/README.md)). Never `git add` that folder.
+
+## Git
+
+Default: the agent **reads** git (`status`, `log`, `diff`, `fetch`) and **pulls**. Everything that writes history needs permission.
+
+**Permission — ask once, at the start of the chat:**
+
+> Do you want me to commit?
+
+- **Yes** → for the rest of that chat: commit, branch, push and clean up your own merged branches per the workflow below. No second ask per commit.
+- **No / no answer yet** → pull only. Do not commit, push or create branches; report the diff and the intended commit message instead.
+- A rejection holds for the rest of the chat. Do not ask again, and do not look for a way around it.
+- The permission never widens past this repo (`origin` = `git@github.com:Lennaertds/cardine.git`). Another repository = another ask.
+- **Cannot ask?** (no approval prompt, or the answerer is unavailable): treat it as **No**.
+
+**Workflow (only with permission — before editing any file):**
+
+1. `git status && git fetch origin && git checkout main && git pull --ff-only origin main`
+2. `git checkout -b <type>/<short-kebab-description>` — type is `feat`, `fix`, `refactor`, `docs` or `chore`.
+3. Stage only the files of the task (`git add <paths>`), never `git add -A` while untracked logs or temp files exist. Never `git add` `bron/pdfs/`, `.env*` or `data/raw/`.
+4. `git commit -m "<type>(<scope>): <imperative summary>"`. Run `make finish` (or `make check`) first; red stays red and is reported, not hidden.
+5. `git push -u origin HEAD`. Open a PR with `gh pr create --base main --title "<type>(<scope>): <title>" --body "## Summary…\n## Verification…"`; if `gh` is missing or unauthenticated, give the PR compare URL and the summary instead.
+6. Cleanup after a merge: `git checkout main && git pull --ff-only origin main && git branch -d <old-branch>` and `git fetch --prune`.
+
+**Hard prohibitions — no permission turns these off:**
+
+- **NEVER** commit directly to `main` or `master`, and never `git push origin main`.
+- **NEVER** `git push --force` / `-f` on a shared branch. `--force-with-lease` only on your own unmerged feature branch after a rebase.
+- **NEVER** `git branch -D` (unmerged) without an explicit yes from the user.
+- **The only merge path is the reviewer** (below). Only a run whose Gate block says `Auto-merge allowed: yes` may be followed by `gh pr merge --squash --delete-branch`; any other merge is a human's.
+
+**Independent review — the only way a PR lands:**
+
+1. After `gh pr create`, hand the PR number to the reviewer and nothing else: `bash packages/lab/cardine-review-pr.sh <n>` (setup once: `… setup`). It is a **host** command — a fresh headless profile cannot be created from inside the cage.
+2. The reviewer starts with no chat history and no summary from the author. It reads `gh pr diff`, judges security/correctness/scope, and must show evidence: every finding is `<path>:<line> — claim — command + exit code`, and any gate claim is a real `make check` transcript, else `gate: not run`. It ends with exactly one line: `STATUS: MERGED | …` (it merged with `--squash --delete-branch`) or `STATUS: REJECTED | …` (it commented the findings).
+3. On `REJECTED`: read the PR comments (`gh pr view <n> --comments`), fix on the same branch, push, and run the reviewer again. **Max 2 rounds**; then stop and ask the user.
+4. Cleanup after a merge: `git checkout main && git pull --ff-only origin main && git branch -d <old-branch>` and `git fetch --prune`.
+5. The reviewer uses the same GitHub account, so "approve" is never a formal GitHub review — it is the merge itself (or a comment). The branch ruleset must not require an approval from another account, or the reviewer cannot merge.
+
+Prefer `--dry-run` while a PR is still being discussed: it never merges and answers `STATUS: APPROVED`/`REJECTED`. Every run writes its transcript to `docs/work/reviews/<timestamp>-pr<n>.md`, and `cardine-review-gate.sh` appends a **Gate** block from the `--json` stream and a `make check` run on the host. Auto-merge is allowed **only** when that block says `Auto-merge allowed: yes` — the reviewer must have made tool calls, the host gate must be green, the run must show no errors and the verdict must be `MERGED`/`APPROVED`. An `APPROVED` without tool calls is a fiction and blocks the merge (measured on PR #6). The agent runs the reviewer, reads the Gate block, and only then merges — with `gh pr merge --squash --delete-branch` — when the block allows it.
+
+**Mechanism (why this works without a sandbox change):** the `cardine` profile runs with approval `never`, so a prompt is impossible — the permission above is the *conversational* gate, and the cage still holds. Every cage variant of `cardine-bwrap` mounts `~/.ssh` and `~/.gitconfig` read-only and forwards the newest host `ssh-agent` socket that holds a key (a socket without a key is never inherited). The key is passphrase-protected and cannot be decrypted in the cage, so **the agent is required for commit signing as well as push/pull**: `commit.gpgsign=true` + SSH signing means every commit fails without it. The cage prints which agent it forwarded (`cardine-bwrap: ssh-agent …`); if signing fails, that line is the first thing to read. Keys are **read** only: never print, copy or commit key material, never write to `~/.ssh`. `gh` is logged in; the cage mounts `~/.config/gh/hosts.yml` read-only, so `gh pr create`/`gh api` work but `gh auth login` cannot from the cage. The URL rewrite `url.git@github.com:.insteadOf https://github.com/` is deliberate — leave an `https://` remote alone, git already routes it over SSH.
 
 ## Commands — standard
 
