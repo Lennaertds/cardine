@@ -1,0 +1,330 @@
+# Spec — LLM gateway daemon: call the model without exposing the key
+
+> **Role:** the design document for the LLM gateway daemon — a small host-side
+> process that holds the API key, listens on a Unix socket, accepts prompts, and
+> returns model responses. The agent inside the cage can use it to run automated
+> reviews without ever reading `~/.dsh/.env`.
+> **Not here:** what the agent does with the response (the review gate, decision,
+> merge) → [reviewer-sibling.md](reviewer-sibling.md); the cage surface →
+> [dsh-sandbox.md](../../architecture/dsh-sandbox.md); the existing reviewer
+> architecture → [reviewer.md](../../architecture/reviewer.md).
+
+## Status
+
+- **Branch:** not yet started (design phase)
+- **State:** design document
+- **What this replaces:** the manual Zed-sibling reviewer path for automated
+  reviews. The sibling path stays as a fallback for humans.
+
+## Problem
+
+The agent cannot start a dsh session — the cage binds `~/.dsh/profiles` read-only
+(EROFS) and masks `~/.dsh/.env` to empty. A sibling started by Zed has the key
+but needs a human to open it. There is no way for the agent to call the LLM API
+without either the human or the key being in the cage.
+
+**The constraint is correct:** the cage must not expose the API key. The solution
+is not to weaken the cage but to give the agent a **narrow capability** — a
+socket to a daemon that holds the key and does only one thing.
+
+## Architecture
+
+```
+┌─────────────────────────────────────────────────────┐
+│  Host                                                │
+│                                                      │
+│  ~/.dsh/.env ──► llm-gateway.service (systemd user)  │
+│                   reads ~/.dsh/.env at startup        │
+│                   listens on ~/.dsh/run/llm.sock      │
+│                   accepts JSON request, returns JSON   │
+│                   never exposes the key over the socke │
+│                   dies on SIGHUP/SIGTERM              │
+│                                                      │
+│                   ┌── socket (--ro-bind) ──┐         │
+└───────────────────│────────────────────────│─────────┘
+                    │                        │
+┌───────────────────▼──────────┐ ┌──────────▼────────┐
+│  Cage (cardine-bwrap)        │ │  Cage              │
+│                              │ │  (same cage)       │
+│  Agent session               │ │  Background job    │
+│  runs review flow:            │ │  waits for .trans. │
+│  1. write .request            │ │  gates + decides   │
+│  2. curl --unix-socket        │ │                    │
+│     ~/.dsh/run/llm.sock       │ │                    │
+│     -d '{"prompt":"..."}'     │ │                    │
+│  3. write response to         │ │                    │
+│     .transcript               │ │                    │
+│  4. gate + decide + merge     │ │                    │
+└──────────────────────────────┘ └────────────────────┘
+```
+
+### Key property: capability, not credential
+
+The daemon's socket returns **only the model's response text**. The agent's
+`curl` receives the LLM output, never the API key. The daemon is a ~60-line
+auditable process whose sole job is: read key → listen → accept prompt → call
+API → return text. There is no endpoint that returns the key, writes files, or
+starts subprocesses.
+
+This is the same pattern as `ssh-agent.sock` (signs without exposing the key)
+and `docker.sock` (runs containers without exposing the daemon's state).
+
+## The daemon
+
+### File: `packages/lab/llm-gateway-daemon`
+
+A bash script (or Python, whichever is simpler) that:
+
+1. Reads `DSH_HOME/.env` (default `~/.dsh/.env`) at startup.
+2. Opens a Unix socket at `~/.dsh/run/llm-gateway.sock`.
+3. Accepts one JSON request per connection: `{"prompt": "..."}`.
+4. Calls the DeepSeek API with `curl`, using the key as `Authorization: Bearer`.
+5. Returns the model's response as JSON: `{"text": "..."}` or `{"error": "..."}`.
+6. Rejects any request where `prompt` exceeds a max length (e.g. 200k chars).
+7. Logs nothing that contains the key or the prompt text — only timestamps and
+   response sizes.
+
+**Socket protocol:**
+
+```
+REQUEST (agent → daemon):
+  {"prompt": "<full review prompt including PR diff and make check output>"}
+
+RESPONSE (daemon → agent):
+  {"text": "<model response — the three-block verdict>"}
+  or
+  {"error": "<error message>"}
+```
+
+**Why a new socket in `~/.dsh/run/`:** `~/.dsh/` is already read-only mounted in
+the cage, but sockets can be bound read-only with `--ro-bind`. The parent dir
+`~/.dsh/run/` is created by the daemon at startup. The cage binds the socket
+file specifically, not the whole `run/` dir — the agent cannot write new sockets
+there.
+
+### File: `packages/lab/llm-gateway-daemon.service`
+
+A systemd user service template:
+
+```ini
+[Unit]
+Description=Cardine LLM gateway daemon — API key holder for automated reviews
+Documentation=https://github.com/Lennaertds/cardine/blob/main/docs/work/specs/llm-gateway-daemon.md
+
+[Service]
+ExecStart=%h/.local/bin/llm-gateway-daemon
+Restart=on-failure
+RestartSec=5
+Environment=DSH_HOME=%h/.dsh
+
+[Install]
+WantedBy=default.target
+```
+
+Installed with: `systemctl --user enable --now llm-gateway-daemon`
+
+### What the daemon does NOT do
+
+- **Does not expose the key.** No endpoint returns it. The key exists only in
+  the daemon's memory and the `curl` command it constructs (bash expands it
+  inline; the key is an argument to `curl`, not written to disk).
+- **Does not write files.** The agent writes its own request and transcript
+  files — the daemon only returns text over the socket.
+- **Does not start dsh, bwrap, or any subprocess beyond `curl`.**
+- **Does not accept arbitrary API parameters.** Only `prompt` → model response.
+  Model, temperature, max_tokens are hardcoded in the daemon.
+- **Does not log the prompt or the key.** Only connection count and response
+  size in bytes.
+
+## Changes to the cage
+
+### `packages/lab/cardine-bwrap`
+
+Add socket binding for the LLM gateway when `CARDINE_BWRAP_PROFILE=cardine`:
+
+```bash
+# LLM gateway socket — the only way the agent calls the model with the key.
+# The daemon runs on the host; the cage gets a read-only bind of the socket,
+# exactly like docker.sock and ssh-agent.sock.
+LLM_SOCK="${HOME_DIR}/.dsh/run/llm-gateway.sock"
+if [[ -S "$LLM_SOCK" ]]; then
+  add_dirs "${LLM_SOCK%/*}"
+  # Do NOT forward via env — the agent finds the socket by known path, same
+  # as docker.sock. The env CARDINE_LLM_SOCKET is reserved for testing.
+  args+=(--ro-bind "$LLM_SOCK" "$LLM_SOCK")
+fi
+```
+
+Also set an env var the agent can check:
+```bash
+if [[ -S "$LLM_SOCK" ]]; then
+  args+=(--setenv CARDINE_LLM_SOCKET "$LLM_SOCK")
+fi
+```
+
+This goes in the `CARDINE_BWRAP_PROFILE=cardine` block (around line 368 of
+`cardine-bwrap`), alongside the existing `~/.config/gh/hosts.yml` and `~/.ssh`
+ro binds. The socket is optional — if the daemon is not running, the env var is
+unset and the agent falls back to the sibling path.
+
+## Changes to the review flow
+
+### `packages/lab/cardine-review-pr.sh`
+
+New verb: `auto <n> [--dry-run]`
+
+This verb implements the fully automated review:
+
+1. `cmd_request <n>` — writes `tmp/review/pr<n>.request` (same as `start`).
+2. Reads `$CARDINE_LLM_SOCKET` (set by the cage when the daemon socket is
+   mounted). If unset or the socket is missing, die with "LLM gateway not
+   running — use `start` for the sibling path or start the daemon".
+3. Builds the full prompt: the request file content + `gh pr diff <n>` + the
+   output of `make check` (the host gate data the reviewer needs).
+4. Sends the prompt to the gateway socket via `curl --unix-socket`:
+   ```bash
+   curl -s --unix-socket "$CARDINE_LLM_SOCKET" \
+     http://localhost/ -d '{"prompt":"'"$prompt"'"}'
+   ```
+5. Parses the JSON response — if `"text"`, writes it to
+   `tmp/review/pr<n>.transcript`. If `"error"`, dies with the error.
+6. Calls `cmd_from_transcript <n>` (existing — gate + decide + act).
+7. Exits with the same codes: 0 merged, 3 approved-but-held, 1 rejected, 2
+   failed.
+
+The existing `start` verb stays unchanged — it waits for the sibling transcript.
+The new `auto` verb replaces the wait entirely: it gets the transcript from the
+gateway in seconds.
+
+### `packages/lab/cardine-review-gate.sh`
+
+The gate currently requires ≥3 tool calls (JSON `tool_call` events or `Tool:`
+lines). An API call produces neither — the model reads the diff from the prompt,
+not from tool calls.
+
+New gate mode: when the source is an automated (API) review, check:
+
+1. **Prompt included the diff?** The `tmp/review/pr<n>.request` file is written
+   by `build_task`, which includes the PR number and base branch. The `auto`
+   verb appends the actual `gh pr diff` output and `make check` output before
+   sending to the gateway. The gate verifies that the transcript file has proper
+   three-block structure (`## Findings`, `## Evidence`, `STATUS:`).
+2. **Host `make check`** — already runs, unchanged.
+3. **No error events** — unchanged.
+
+The gate gets a new flag `--mode auto` that switches to prompt-content validation
+instead of tool-call counting. When `--mode auto` is passed:
+
+- Tool-call count check is skipped (it is 0 by design).
+- Instead: verify that `## Findings`, `## Evidence`, `STATUS:` exist in the
+  transcript, and that the Evidence block contains at least one reference to
+  the PR diff or a `make check` result.
+- This is weaker than checking tool calls, but is bounded by the host gate
+  (`make check`) and the Decision function: a hallucinated APPROVED still
+  needs a green `make check` to merge.
+
+### `review-decision.sh`
+
+No changes. The pure function already handles all verdicts and gate exits.
+
+## The full automated review flow
+
+```
+1. Agent commits, creates PR with `gh pr create`
+2. Agent runs: cardine-review-pr.sh auto <n> [--dry-run]
+   a. Writes tmp/review/pr<n>.request
+   b. Reads PR diff: gh pr diff <n>
+   c. Runs make check (on the host, in the cage)
+   d. Builds prompt:
+      [pr-reviewer.md content]
+      PR number: <n>
+      Repository: <path>
+      Base branch: <base>
+      ## PR diff
+      <gh pr diff output>
+      ## Host make check output
+      <make check output>
+      DRY RUN: inspect only. Answer STATUS: APPROVED or STATUS: REJECTED.
+   e. Sends prompt to llm-gateway.sock via curl
+   f. Writes response to tmp/review/pr<n>.transcript
+   g. Runs gate with --mode auto
+   h. Runs review-decision.sh
+   i. On merge real: gh pr merge --squash --delete-branch
+      On REJECTED: gh pr comment with findings
+   j. Cleanup: git checkout main, pull, branch -d, fetch --prune
+3. Agent reports exit code and result
+```
+
+## File manifest
+
+| File | Role | Status |
+|------|------|--------|
+| `packages/lab/llm-gateway-daemon` | The host daemon — reads key, listens on socket, calls API. Supports `--install`, `--status`, `--stop`, `--test`. Uses `nc -U` (OpenBSD netcat) as the primary listener, falls back to socat, ncat, or Python. | New |
+| `packages/lab/llm-gateway-daemon.service` | systemd user service template | New |
+| `packages/lab/cardine-review-pr.sh` | New verb `auto`, prompt builder `build_auto_prompt` | Modified |
+| `packages/lab/cardine-review-gate.sh` | New `--mode auto` flag, validates transcript structure instead of tool calls | Modified |
+| `packages/lab/cardine-bwrap` | Socket bind for `llm-gateway.sock`, sets `$CARDINE_LLM_SOCKET` | Modified |
+| `packages/lab/install-lab.sh` | Added daemon install instructions to the done message | Modified |
+| `docs/work/specs/reviewer-sibling.md` | Add `auto` path, keep sibling as fallback | Modified |
+| `docs/architecture/reviewer.md` | Update architecture diagram, add gateway | Modified |
+| `docs/architecture/agent-environment.md` | Add gateway socket to visibility table, new section | Modified |
+| `AGENTS.md` §Independent review | Update flow, add `auto` verb | Modified |
+
+## Security analysis
+
+| Threat | Mitigation |
+|--------|-----------|
+| Agent reads the API key | The key is in `~/.dsh/.env` which is masked to empty in the cage. The daemon reads it on the host; the agent only sees the socket. |
+| Agent calls arbitrary API endpoints | The socket accepts only `{"prompt": "..."}`. The daemon constructs the API call itself. No endpoint, model, or parameter is configurable from the socket. |
+| Key leaks via daemon crash | The key is held in a bash variable. On crash, the process exits and the key is gone. systemd restarts it; the key is re-read from `~/.dsh/.env`. |
+| Socket hijacking | The socket lives at `~/.dsh/run/llm-gateway.sock`. The cage mounts it read-only. A process outside the cage could connect, but that process is on the host and could read `~/.dsh/.env` anyway. |
+| Agent sends huge prompts | The daemon rejects prompts longer than `MAX_PROMPT_LENGTH` (200k chars, default). |
+| Daemon logs the key | The daemon logs nothing containing `Authorization`, `Bearer`, or the value of the key. Only `connection from <pid>`, `response: <N> bytes`. |
+| Agent uses the gateway for non-review purposes | The gateway has no rate limiting per caller — that is a deliberate design choice. The agent already has model access via dsh; the gateway only gives it a second path when dsh cannot boot. The cost is the same. |
+
+## No-changes
+
+- The sibling path (`start` + human opens Zed) stays unchanged. It is the
+  fallback when the daemon is not running or when a human wants to review
+  manually.
+- The cage's `~/.dsh/.env` mask stays: `--ro-bind "$mask_file"`.
+- The gate and decision functions keep their existing behaviour — the new
+  `--mode auto` flag is opt-in.
+- No new secrets, config files, or env vars in the repo. The daemon reads the
+  existing `~/.dsh/.env`.
+
+## Deliberately later
+
+| Extension | Why later | Ask when |
+|-----------|-----------|----------|
+| Multiple gateway instances (one per model) | One model is enough for reviews; the sibling path covers the rest | If the agent needs to call different models from inside the cage |
+| Gateway authentication (the socket requires a token) | The socket is already protected by filesystem permissions (600, owned by the user) | If the socket needs to be shared across users |
+| Gateway metrics (prompt/response times, error rates) | Not needed yet; `journalctl` covers crash debugging | After the first month of automated reviews |
+| Streaming responses | The agent writes the transcript after the full response; streaming adds complexity with no benefit | If the API adds streaming-only models |
+
+## Implementation status
+
+| Step | File | Status |
+|------|------|--------|
+| 1 | `packages/lab/llm-gateway-daemon` | Done — bash script, uses `nc -U`/socat/Python, reads `~/.dsh/.env`, calls DeepInfra API |
+| 2 | `packages/lab/llm-gateway-daemon.service` | Done — systemd user service template |
+| 3 | `packages/lab/cardine-bwrap` | Done — socket bind + `$CARDINE_LLM_SOCKET` env var |
+| 4 | `packages/lab/cardine-review-gate.sh` | Done — `--mode auto` validates transcript structure |
+| 5 | `packages/lab/cardine-review-pr.sh` | Done — `auto` verb with `build_auto_prompt` |
+| 6 | `docs/` + `AGENTS.md` | Done — all architecture and spec docs updated |
+| 7 | `packages/lab/install-lab.sh` | Done — install instructions in done message |
+
+### Remaining before use
+
+1. Install the daemon on the host:
+   ```
+   bash packages/lab/llm-gateway-daemon --install
+   systemctl --user enable --now llm-gateway-daemon
+   ```
+2. Verify the socket exists: `ls -la ~/.dsh/run/llm-gateway.sock`
+3. Test with a dry-run review:
+   ```
+   cardine-review-pr.sh auto <n> --dry-run
+   ```
+4. The daemon must be running on the host (outside the cage). The agent inside
+   the cage finds it via `$CARDINE_LLM_SOCKET`.

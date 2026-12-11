@@ -1,0 +1,376 @@
+#!/usr/bin/env bash
+# llm-gateway-daemon — host daemon that holds the API key and exposes a
+# Unix socket for the agent to call the model without seeing the key.
+#
+#   llm-gateway-daemon                 # start (foreground)
+#   llm-gateway-daemon --stop          # stop the running daemon
+#   llm-gateway-daemon --status        # check if running
+#
+# Socket: ~/.dsh/run/llm-gateway.sock
+# Protocol: JSON {"prompt": "..."} → {"text": "..."} or {"error": "..."}
+#
+# Install as a systemd user service:
+#   cp packages/lab/llm-gateway-daemon ~/.local/bin/
+#   cp packages/lab/llm-gateway-daemon.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now llm-gateway-daemon
+set -euo pipefail
+
+SELF="$(basename "$0")"
+DSH_ENV="${DSH_HOME:-$HOME/.dsh}/.env"
+SOCKET_DIR="${LLM_GATEWAY_SOCKET_DIR:-${DSH_HOME:-$HOME/.dsh}/run}"
+SOCKET="${SOCKET_DIR}/llm-gateway.sock"
+PIDFILE="${SOCKET_DIR}/llm-gateway.pid"
+MAX_PROMPT_LENGTH="${LLM_GATEWAY_MAX_PROMPT:-200000}"
+# Hardcoded: the model the automated reviewer calls
+MODEL="${LLM_GATEWAY_MODEL:-deepseek-ai/DeepSeek-V4.1-Flash-1017}"
+API_URL="https://api.deepinfra.com/v1/openai/chat/completions"
+LOG_DIR="${HOME}/.local/share/llm-gateway"
+
+say() { printf '%s\n' "$*"; }
+die() { printf '%s: %s\n' "$SELF" "$*" >&2; exit 1; }
+log() {
+    local level="$1" msg="$2"
+    printf '[%s] %s: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$level" "$msg" >>"${LOG_DIR}/daemon.log"
+}
+
+# Read the API key: first try env var (for testing), then ~/.dsh/.env
+load_key() {
+    if [[ -n "${DEEPSEEK_API_KEY:-}" ]]; then
+        API_KEY="$DEEPSEEK_API_KEY"
+        log INFO "key loaded from environment"
+        return
+    fi
+    if [[ ! -f "$DSH_ENV" ]]; then
+        die "no key file at $DSH_ENV and DEEPSEEK_API_KEY not in environment"
+    fi
+    # Source the env file to get DEEPSEEK_API_KEY (it's the only var we need)
+    set +o allexport
+    # shellcheck source=/dev/null
+    source "$DSH_ENV"
+    set -o allexport
+    if [[ -z "${DEEPSEEK_API_KEY:-}" ]]; then
+        die "DEEPSEEK_API_KEY is empty in $DSH_ENV"
+    fi
+    API_KEY="$DEEPSEEK_API_KEY"
+    log INFO "key loaded from $DSH_ENV"
+}
+
+# Cleanup: remove socket and pidfile
+cleanup() {
+    local status=$?
+    if [[ -S "$SOCKET" ]]; then
+        rm -f "$SOCKET" 2>/dev/null || true
+        log INFO "socket removed: $SOCKET"
+    fi
+    rm -f "$PIDFILE" 2>/dev/null || true
+    exit "$status"
+}
+trap cleanup EXIT INT TERM
+
+# Handle one connection: read JSON from stdin, call API, write response to stdout
+handle_request() {
+    local input prompt
+    input="$(cat)"
+    prompt="$(printf '%s' "$input" | python3 -c "
+import json,sys
+try:
+    d = json.loads(sys.stdin.read())
+    print(d.get('prompt', ''))
+except Exception:
+    pass
+" 2>/dev/null)" || prompt=""
+
+    if [[ -z "$prompt" ]]; then
+        printf '{"error":"missing or invalid prompt field"}\n'
+        return
+    fi
+
+    if [[ ${#prompt} -gt "$MAX_PROMPT_LENGTH" ]]; then
+        printf '{"error":"prompt too long: %d chars (max %d)"}\n' "${#prompt}" "$MAX_PROMPT_LENGTH"
+        return
+    fi
+
+    log INFO "sending request (${#prompt} chars) to $MODEL"
+
+    # Build the messages array for the chat completions API
+    # Write the JSON payload via a heredoc to Python to avoid shell quoting issues
+    local response rc=0 payload_file
+    payload_file="$(mktemp "${TMPDIR:-/tmp}/llm-gw-payload.XXXXXX")"
+    python3 >"$payload_file" -c "
+import json, sys
+payload = {
+    'model': '$MODEL',
+    'messages': [{'role': 'user', 'content': sys.stdin.read()}],
+    'temperature': 0.1,
+    'max_tokens': 8192
+}
+print(json.dumps(payload))
+" <<<"$prompt" 2>/dev/null || {
+        rm -f "$payload_file"
+        log ERROR "failed to build JSON payload"
+        printf '{"error":"failed to build JSON payload"}\n'
+        return
+    }
+    response="$(curl -s -w '\n%{http_code}' --max-time 180 \
+        -H "Authorization: Bearer ${API_KEY}" \
+        -H "Content-Type: application/json" \
+        -d "@${payload_file}" \
+        "$API_URL" 2>/dev/null)" || rc=$?
+    rm -f "$payload_file"
+
+    local http_code
+    http_code="$(tail -1 <<<"$response")"
+    local body
+    body="$(sed '$d' <<<"$response")"
+
+    if [[ "$rc" -ne 0 ]] || [[ "$http_code" != 2* ]]; then
+        log ERROR "API call failed: http=$http_code, curl_exit=$rc"
+        printf '{"error":"API call failed (HTTP %s, curl exit %d)"}\n' "$http_code" "$rc"
+        return
+    fi
+
+    local text
+    text="$(printf '%s' "$body" | python3 -c "
+import json,sys
+try:
+    d = json.loads(sys.stdin.read())
+    choice = d['choices'][0]
+    content = choice['message']['content']
+    print(content)
+except Exception as e:
+    print(str(e), file=sys.stderr)
+    sys.exit(1)
+" 2>/dev/null)" || {
+        log ERROR "failed to parse API response"
+        printf '{"error":"failed to parse API response"}\n'
+        return
+    }
+
+    log INFO "response received (${#text} chars)"
+    printf '{"text":%s}\n' "$(printf '%s' "$text" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))')"
+}
+
+# Start the daemon
+start_daemon() {
+    mkdir -p "$SOCKET_DIR" "$LOG_DIR"
+    load_key
+
+    # Remove stale socket if present
+    if [[ -S "$SOCKET" ]]; then
+        log WARN "removing stale socket at $SOCKET"
+        rm -f "$SOCKET"
+    fi
+
+    log INFO "starting on $SOCKET"
+    printf '%s\n' "$$" >"$PIDFILE"
+
+    # Listen on the socket. Prefer nc -U (OpenBSD netcat), then socat, then Python.
+    # nc -U is the simplest: listens on a Unix socket and forks for each connection.
+    if command -v nc &>/dev/null && nc -h 2>&1 | grep -q -- '-U'; then
+        # OpenBSD netcat with -U (Unix socket) and -k (keep listening)
+        log INFO "using nc -U (OpenBSD netcat)"
+        rm -f "$SOCKET"
+        while true; do
+            nc -U -l -k "$SOCKET" -e "$0 --handle" 2>>"${LOG_DIR}/daemon.log" || sleep 1
+        done
+    elif command -v socat &>/dev/null; then
+        log INFO "using socat"
+        socat UNIX-LISTEN:"$SOCKET,fork,unlink-early" \
+            EXEC:"$0 --handle",pty,stderr 2>>"${LOG_DIR}/daemon.log"
+    elif command -v ncat &>/dev/null; then
+        log INFO "using ncat"
+        ncat --listen --unixsock "$SOCKET" --keep-open --sh-exec "$0 --handle" 2>>"${LOG_DIR}/daemon.log"
+    else
+        # Pure Python fallback
+        log WARN "no nc -U, socat, or ncat found — using Python listener"
+        rm -f "$SOCKET"
+        while true; do
+            # Use nc -U to listen (OpenBSD netcat supports -U for Unix sockets)
+            if command -v nc &>/dev/null && nc -h 2>&1 | grep -q -- '-U'; then
+                nc -U -l -k "$SOCKET" -e "$0 --handle" 2>>"${LOG_DIR}/daemon.log"
+            else
+                # Last resort: Python listener
+                log WARN "netcat with -U not found — using Python listener"
+                python3 -c "
+import json, os, socket, sys, subprocess
+
+sock_path = '${SOCKET}'
+os.makedirs(os.path.dirname(sock_path), exist_ok=True)
+try:
+    os.unlink(sock_path)
+except OSError:
+    pass
+
+server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+server.bind(sock_path)
+server.listen(5)
+os.chmod(sock_path, 0o600)
+
+while True:
+    conn, _ = server.accept()
+    data = conn.recv(1048576)  # 1 MB max
+    if data:
+        proc = subprocess.run(
+            ['${0}', '--handle'],
+            input=data,
+            capture_output=True,
+            timeout=180
+        )
+        conn.sendall(proc.stdout)
+    conn.close()
+" 2>>"${LOG_DIR}/daemon.log"
+            fi
+        done
+    fi
+}
+
+# Handle one request (called by socat/nc for each connection)
+handle_connection() {
+    # Read until EOF (the socket sends one JSON blob)
+    local input=""
+    local line
+    while IFS= read -r line; do
+        input+="$line"$'\n'
+    done
+    if [[ -n "$input" ]]; then
+        # shellcheck disable=SC2119
+        handle_request <<<"$input"
+    fi
+}
+
+# Stop a running daemon
+stop_daemon() {
+    if [[ -f "$PIDFILE" ]]; then
+        local pid
+        pid="$(cat "$PIDFILE" 2>/dev/null || true)"
+        if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
+            log INFO "stopping daemon (pid $pid)"
+            kill "$pid" 2>/dev/null || true
+            sleep 1
+            # Force kill if still running
+            kill -9 "$pid" 2>/dev/null || true
+        fi
+        rm -f "$PIDFILE"
+    fi
+    if [[ -S "$SOCKET" ]]; then
+        rm -f "$SOCKET"
+    fi
+    say "stopped"
+}
+
+# Status check
+status_daemon() {
+    if [[ -f "$PIDFILE" ]]; then
+        local pid
+        pid="$(cat "$PIDFILE" 2>/dev/null || true)"
+        if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
+            say "running (pid $pid, socket $SOCKET)"
+            return 0
+        fi
+        say "stale pidfile (pid $pid not running)"
+        rm -f "$PIDFILE"
+        return 1
+    fi
+    if [[ -S "$SOCKET" ]]; then
+        say "stale socket at $SOCKET (no pidfile)"
+        return 1
+    fi
+    say "not running"
+    return 1
+}
+
+# Test the daemon with a simple prompt
+test_daemon() {
+    if ! status_daemon >/dev/null 2>&1; then
+        die "daemon is not running"
+    fi
+    local response
+    response="$(printf '{"prompt":"Reply with exactly one word: hello"}' | \
+        curl -s --unix-socket "$SOCKET" http://localhost/ -d @- 2>/dev/null)" || {
+        die "failed to connect to socket"
+    }
+    say "response: $response"
+}
+
+# Install the daemon and service file
+install_daemon() {
+    local bin_dir="${HOME}/.local/bin"
+    local sysd_dir="${HOME}/.config/systemd/user"
+    local self_path
+    self_path="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/llm-gateway-daemon"
+    local service_path
+    service_path="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/llm-gateway-daemon.service"
+
+    mkdir -p "$bin_dir" "$sysd_dir"
+
+    # Copy the daemon binary
+    if [[ -f "$self_path" ]]; then
+        cp "$self_path" "${bin_dir}/llm-gateway-daemon"
+        chmod +x "${bin_dir}/llm-gateway-daemon"
+        say "installed: ${bin_dir}/llm-gateway-daemon"
+    else
+        # Self-install if run from PATH
+        cp "$0" "${bin_dir}/llm-gateway-daemon"
+        chmod +x "${bin_dir}/llm-gateway-daemon"
+        say "installed (self-copy): ${bin_dir}/llm-gateway-daemon"
+    fi
+
+    # Copy the service file
+    if [[ -f "$service_path" ]]; then
+        cp "$service_path" "${sysd_dir}/llm-gateway-daemon.service"
+    else
+        # Generate the service file
+        cat >"${sysd_dir}/llm-gateway-daemon.service" <<SERVICEEOF
+[Unit]
+Description=Cardine LLM gateway daemon — API key holder for automated reviews
+After=network.target
+
+[Service]
+ExecStart=${bin_dir}/llm-gateway-daemon
+Restart=on-failure
+RestartSec=5
+Environment=DSH_HOME=%h/.dsh
+
+[Install]
+WantedBy=default.target
+SERVICEEOF
+    fi
+
+    systemctl --user daemon-reload 2>/dev/null || true
+    say "service: ${sysd_dir}/llm-gateway-daemon.service"
+    say ""
+    say "start: systemctl --user enable --now llm-gateway-daemon"
+    say "logs: journalctl --user -u llm-gateway-daemon -f"
+}
+
+case "${1:-}" in
+    --handle)
+        handle_connection
+        ;;
+    --stop)
+        stop_daemon
+        ;;
+    --status)
+        status_daemon
+        ;;
+    --test)
+        test_daemon
+        ;;
+    --install)
+        install_daemon
+        ;;
+    start|--start|"")
+        # Check if already running
+        if status_daemon >/dev/null 2>&1; then
+            say "already running (pid $(cat "$PIDFILE" 2>/dev/null || true))"
+            exit 0
+        fi
+        start_daemon
+        ;;
+    *)
+        printf '%s: unknown option -- %s\n' "$SELF" "$1" >&2
+        printf 'usage: %s [start|--stop|--status|--test|--install]\n' "$SELF" >&2
+        exit 1
+        ;;
+esac

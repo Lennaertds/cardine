@@ -1,15 +1,21 @@
 #!/usr/bin/env bash
 # cardine-review-gate.sh — the deterministic half of a review.
 #
-#   bash packages/lab/cardine-review-gate.sh <seconds> <log-file> <event-file> <transcript-file>
+#   bash packages/lab/cardine-review-gate.sh <seconds> <log-file> <event-file> <transcript-file> [--mode auto]
+#
+# --mode auto: skip the tool-call count (API calls produce none) and validate
+#   transcript structure instead. Used by the LLM gateway automated review path.
 #
 # Reads the headless `--json` event stream of a reviewer run and appends a
 # verdict that a merge decision can trust, instead of trusting the model:
 #
-#   1. **Tool calls.** A review whose stream shows no `tool_call` events did
+#   1. **Tool calls (or transcript structure in auto mode).** A review whose
+#      stream shows no `tool_call` events did
 #      not execute `gh pr diff` or a gate; its evidence lines are claims about
 #      files it never opened (measured on PR #6: 0 tool calls, line ranges
-#      quoted with no read, gate "not run").
+#      quoted with no read, gate "not run"). In auto mode, the API model reads
+#      the diff from the prompt — there are no tool calls — so instead the gate
+#      checks for proper three-block transcript structure.
 #   2. **The gate on the host.** `make check` runs here. A nested sandbox can
 #      forbid it inside the reviewer, so the result comes from this run and is
 #      stated as such; the reviewer's own claim stays beside it, never merged.
@@ -19,8 +25,24 @@
 # It never merges anything; the caller does, as a separate explicit step.
 set -euo pipefail
 
+mode="normal"
+args=()
+skip_next=0
+for arg in "$@"; do
+    if [[ "$skip_next" -eq 1 ]]; then
+        mode="$arg"
+        skip_next=0
+        continue
+    fi
+    case "$arg" in
+        --mode) skip_next=1 ;;
+        *) args+=("$arg") ;;
+    esac
+done
+set -- "${args[@]}"
+
 [[ $# -eq 4 ]] || {
-    echo "usage: cardine-review-gate.sh <seconds> <log-file> <event-file> <transcript-file>" >&2
+    echo "usage: cardine-review-gate.sh <seconds> <log-file> <event-file> <transcript-file> [--mode auto]" >&2
     exit 2
 }
 secs="$1"
@@ -87,7 +109,24 @@ reviewer_gate="$(grep -iE '^[[:space:]]*gate: ' "$transcript" | tail -1 | sed 's
 [[ -n "$reviewer_gate" ]] || reviewer_gate="gate: (not stated)"
 
 reasons=()
-[[ "${tool_calls:-0}" -ge 3 ]] || reasons+=("only ${tool_calls:-0} tool calls — the reviewer ran neither diff nor gate")
+if [[ "$mode" == "auto" ]]; then
+    # Auto mode: API models read the diff from the prompt (no tool calls).
+    # Instead, validate that the transcript has proper three-block structure.
+    has_findings="$(grep -cE '^## Findings' "$transcript" 2>/dev/null || true)"
+    has_evidence="$(grep -cE '^## Evidence' "$transcript" 2>/dev/null || true)"
+    has_status="$(grep -cE '^STATUS: (APPROVED|REJECTED|MERGED)' "$transcript" 2>/dev/null || true)"
+    [[ "$has_findings" -ge 1 ]] || reasons+=("transcript missing ## Findings block")
+    [[ "$has_evidence" -ge 1 ]] || reasons+=("transcript missing ## Evidence block")
+    [[ "$has_status" -ge 1 ]] || reasons+=("transcript missing STATUS: line")
+    # Check that the prompt (from the request file) included the diff
+    request="${transcript%.transcript}.request"
+    if [[ -f "$request" ]]; then
+        has_diff="$(grep -cE 'PR diff|^## PR diff' "$request" 2>/dev/null || true)"
+        [[ "$has_diff" -ge 1 ]] || reasons+=("request missing PR diff — the automated reviewer had no diff to judge")
+    fi
+elif [[ "${tool_calls:-0}" -lt 3 ]]; then
+    reasons+=("only ${tool_calls:-0} tool calls — the reviewer ran neither diff nor gate")
+fi
 [[ "$gate_rc" -eq 0 ]] || reasons+=("make check on the host exited ${gate_rc}")
 [[ "${errors:-0}" -eq 0 ]] || reasons+=("${errors} error event(s) in the run")
 [[ -n "$status_line" ]] || reasons+=("no STATUS line")
@@ -100,6 +139,7 @@ auto="no"
 {
     printf '\n## Gate (host, deterministic)\n\n'
     printf -- '- **Tool calls:** %s (from the %s; %s results, %s errors)\n' "${tool_calls:-0}" "$source" "${tool_results:-0}" "${errors:-0}"
+    printf -- '- **Gate mode:** %s\n' "$mode"
     printf -- '- **Duration:** %ss\n' "$secs"
     printf -- '- **Reviewer gate claim:** %s\n' "$reviewer_gate"
     printf -- '- **Host `make check`:** exit %s\n' "$gate_rc"

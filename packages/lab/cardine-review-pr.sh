@@ -2,6 +2,7 @@
 # cardine-review-pr.sh — one independent reviewer for one pull request.
 #
 #   bash packages/lab/cardine-review-pr.sh start <n> [--dry-run]   # request + wait + decide
+#   bash packages/lab/cardine-review-pr.sh auto <n> [--dry-run]    # automated: calls LLM gateway daemon
 #   bash packages/lab/cardine-review-pr.sh wait <n> [--dry-run]    # wait again
 #   bash packages/lab/cardine-review-pr.sh <n> [--dry-run]         # run it inline
 #   bash packages/lab/cardine-review-pr.sh setup                   # install the rules once
@@ -392,14 +393,143 @@ cmd_from_transcript() {
     return 0
 }
 
+# Automated reviewer via LLM gateway daemon.
+# Reads the PR diff and make check output, sends them to the gateway socket,
+# writes the response as the transcript, then gates and decides.
+cmd_auto() {
+    local pr="${1:?PR number required}"
+    shift
+    local dry=0
+    for arg in "$@"; do
+        case "$arg" in
+            --dry-run) dry=1 ;;
+            *) die "unknown option '$arg'" ;;
+        esac
+    done
+    [[ "$pr" =~ ^[0-9]+$ ]] || die "PR number must be numeric, got '$pr'"
+    runner_ready
+
+    # Check that the LLM gateway socket is available
+    local socket="${CARDINE_LLM_SOCKET:-}"
+    if [[ -z "$socket" || ! -S "$socket" ]]; then
+        die "LLM gateway not available (\$CARDINE_LLM_SOCKET='${socket:-unset}') — start the daemon or use 'start' for the sibling path"
+    fi
+
+    local base dir transcript prompt response json_text rc
+    base="$(pr_base "$pr")"
+    dir="$(request_dir)"
+    transcript="$dir/pr${pr}.transcript"
+
+    # Write the request file (same as cmd_request)
+    cmd_request "$pr" "$([[ "$dry" -eq 1 ]] && echo --dry-run || true)" >/dev/null 2>&1 || true
+
+    # Build the full prompt: request text + PR diff + make check output
+    say "reading PR diff and running make check…"
+    prompt="$(build_auto_prompt "$pr" "$base" "$dry")"
+
+    say "calling LLM gateway at ${socket}…"
+    response="$(printf '{"prompt":%s}\n' "$(printf '%s' "$prompt" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))')" | \
+        curl -s --max-time 180 --unix-socket "$socket" http://localhost/ -d @- 2>/dev/null)" || rc=$?
+
+    if [[ "${rc:-0}" -ne 0 ]]; then
+        die "LLM gateway call failed (curl exit ${rc:-0})"
+    fi
+
+    json_text="$(printf '%s' "$response" | python3 -c "
+import json,sys
+try:
+    d = json.loads(sys.stdin.read())
+    if 'error' in d:
+        print('ERROR:' + d['error'], file=sys.stderr)
+        sys.exit(1)
+    print(d.get('text', ''))
+except Exception as e:
+    print('ERROR: failed to parse response: ' + str(e), file=sys.stderr)
+    sys.exit(1)
+" 2>&1)" || die "LLM gateway returned an error: $(tail -1 <<<"$json_text" || true)"
+
+    # Write the transcript
+    printf '%s\n' "$json_text" >"$transcript"
+    say "transcript: $transcript ($(wc -c <"$transcript") bytes)"
+
+    # Run the gate with --mode auto
+    local gate_rc=0
+    bash "$SELF_DIR/cardine-review-gate.sh" 0 "$transcript" - "$transcript" --mode auto || gate_rc=$?
+
+    # Run the decision and act
+    local final_status line
+    final_status="$(grep -E '^STATUS: (MERGED|REJECTED|APPROVED)' "$transcript" | tail -1 | sed 's/^STATUS: \([A-Z]*\).*/\1/' || true)"
+    line="$(bash "$SELF_DIR/review-decision.sh" "${final_status:-none}" "$gate_rc" "$([[ "$dry" -eq 1 ]] && echo dry || true)")"
+
+    say "${final_status:-STATUS: (none)}"
+    say "decision: $line"
+
+    # Log the run
+    ( write_log "$pr" "$dry" "automated review via LLM gateway" "$(cat "$transcript")" 0 0 "" "$base" ) || true
+
+    # Act on the decision
+    local merge_rc=0
+    case "$line" in
+        merge\ real\ *)
+            if [[ "$dry" -eq 0 ]]; then
+                say "merging PR #${pr}…"
+                gh pr merge "$pr" --squash --delete-branch >/dev/null 2>&1 || merge_rc=$?
+                if [[ "$merge_rc" -eq 0 ]]; then
+                    say "merged: PR #$pr (--squash --delete-branch)"
+                    return 0
+                fi
+                say "merge FAILED, exit $merge_rc"
+                return 2
+            fi
+            say "approved — dry run, not merging"
+            return 3
+            ;;
+        hold*)
+            if [[ "${final_status:-none}" == REJECTED ]]; then
+                local body
+                body="$(sed -n '/^## Findings/,/^## Evidence/p' "$transcript" | sed '${/^## Evidence$/d;}')"
+                [[ -n "$body" ]] || body="$(sed -n '/^## Findings/,/^STATUS:/p' "$transcript")"
+                if [[ "$dry" -eq 0 ]]; then
+                    gh pr comment "$pr" --body "${body:-Reviewer rejected without a findings block; see docs/work/reviews.}" >/dev/null 2>&1 || true
+                    say "PR comment posted"
+                else
+                    say "REJECTED — dry run, not commenting"
+                fi
+                return 1
+            fi
+            return 3
+            ;;
+    esac
+}
+
+# Build the full prompt for the automated review: request text + diff + make check
+build_auto_prompt() {
+    local pr="$1" base="$2" dry="$3"
+    local request_text diff_output gate_output
+    local dir
+    dir="$(request_dir)"
+
+    request_text="$(cat "$dir/pr${pr}.request" 2>/dev/null || echo "PR #${pr} (request file not found)")"
+    diff_output="$(gh pr diff "$pr" 2>/dev/null || echo "failed to get diff")"
+    gate_output="$(make check 2>&1 || true)"
+
+    printf '%s\n\n' "$request_text"
+    printf '## PR diff\n\n```\n%s\n```\n\n' "$diff_output"
+    printf '## Host make check output\n\n```\n%s\n```\n' "$gate_output"
+    if [[ "$dry" -eq 1 ]]; then
+        printf '\n\nDRY RUN: inspect only. Answer STATUS: APPROVED or STATUS: REJECTED.\n'
+    fi
+}
+
 case "${1:-}" in
     setup) setup ;;
     request) shift; cmd_request "$@" ;;
     wait) shift; cmd_wait "$@" ;;
     start) shift; cmd_start "$@" ;;
+    auto) shift; cmd_auto "$@" ;;
     from-transcript) shift; cmd_from_transcript "$@" ;;
     ""|-h|--help|help)
-        sed -n '2,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+        sed -n '2,27p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
         exit 0
         ;;
     *) run_review "$@" ;;

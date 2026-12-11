@@ -72,19 +72,41 @@ Default: the agent **reads** git (`status`, `log`, `diff`, `fetch`) and **pulls*
 
 **Independent review — the only way a PR lands:**
 
-1. After `gh pr create`, hand the PR number to the reviewer and nothing else: `cardine-review-pr.sh start <n>` — it writes the task, waits for the reviewer's answer and reports the decision. `cardine-review-pr.sh <n>` starts it inline (your terminal); `wait <n>` re-waits if the first wait was cut short (setup once: `setup`).
-2. The reviewer starts from zero: **another process**, no chat history, no summary from the author, and its **own instructions** — `~/.dsh/profiles/cardine-reviewer/AGENTS.md` (installed from `packages/lab/prompts/cardine-reviewer.AGENTS.md` by `setup`), so it never reads this file as its role. It reads `gh pr diff` against the PR's own base and must show evidence: every finding is `<path>:<line> — claim — command + exit code`, and any gate claim is a real `make check` transcript, else `gate: not run`. It answers `STATUS: APPROVED | …` or `STATUS: REJECTED | …` — **it never merges.**
-3. The runner decides, not the reviewer (`review-decision.sh`, a pure function): `APPROVED` + host gate green + not `--dry-run` → **the runner merges** (`gh pr merge --squash --delete-branch`); `REJECTED` → the runner posts the findings as a PR comment and the PR stays open. On `REJECTED`: read it, fix on the same branch, push, and run the reviewer again. **Max 2 rounds**; then stop and ask the user.
-4. Cleanup after a merge: `git checkout main && git pull --ff-only origin main && git branch -d <old-branch>` and `git fetch --prune`.
-5. The reviewer uses the same GitHub account, so "approve" is never a formal GitHub review — it is the merge itself (or a comment). The branch ruleset must not require an approval from another account, or the reviewer cannot merge.
+Two paths, same protocol (`tmp/review/pr<n>.request` → `pr<n>.transcript` → gate → decide → act):
 
-Prefer `--dry-run` while a PR is still being discussed: it never merges and answers `APPROVED`/`REJECTED`. Every run writes its transcript to `docs/work/reviews/<timestamp>-pr<n>.md`; `cardine-review-gate.sh` appends a **Gate** block (tool-call count, `make check` on the host), and the runner appends a **Decision** block with the action it took. An `APPROVED` with 0 tool calls is a fiction and blocks the merge (measured on PR #6), so the host gate — not the reviewer's word — is what lets a merge through. Read the Decision block, not the STATUS line, to know what happened.
+| Path | Command | What produces the transcript | Key location |
+|------|---------|-----------------------------|--------------|
+| **Automated** | `cardine-review-pr.sh auto <n>` | `llm-gateway-daemon` on the host, called via Unix socket | Host daemon, never enters cage |
+| **Manual** | `cardine-review-pr.sh start <n>` | A human opens `cardine-reviewer` sibling in Zed | Sibling's own dsh boot |
 
-**Mechanism — the reviewer is a sibling, and nobody sees the key.** The key lives in `~/.dsh/.env` (600). dsh reads it **at boot**; the cage masks that file, so nothing the agent spawns can have it. That is why the reviewer is a sibling that Zed starts, not a child of the agent.
+### Automated path — `cardine-review-pr.sh auto <n>`
 
-- **No separate harness.** The reviewer is the `cardine` profile with one file swapped: `setup` copies its config into `cardine-reviewer` and installs `prompts/cardine-reviewer.AGENTS.md` there. Same cage, same tools, same writes — the role is what differs: starts from zero, judges instead of fixing, does not merge.
-- **Files are the protocol, not IPC.** `start <n>` writes `tmp/review/pr<n>.request` (gitignored), waits for the sibling's `tmp/review/pr<n>.transcript`, then gates and decides. The folder is in the repo, not `$XDG_RUNTIME_DIR`: measured 2026-12-11, bash could write the runtime dir but the agent's `read` tool could not see it.
-- **No sandbox mode escapes the cage here.** `danger-full-access` is banned repo-wide (generator, checks, docs) — the cage is the only thing that widens. Full model: [reviewer.md](docs/architecture/reviewer.md).
+1. After `gh pr create`, run `cardine-review-pr.sh auto <n> [--dry-run]`.
+2. The script writes `tmp/review/pr<n>.request`, reads the PR diff (`gh pr diff`), runs `make check`, builds the full prompt, and sends it to the LLM gateway socket (`$CARDINE_LLM_SOCKET`). The daemon on the host reads `~/.dsh/.env`, calls the DeepSeek API, and returns the model's verdict — the key never enters the cage.
+3. The gate (`cardine-review-gate.sh --mode auto`) validates the transcript structure and runs `make check` on the host.
+4. `review-decision.sh` decides: `APPROVED` + host gate green + not `--dry-run` → the runner merges (`gh pr merge --squash --delete-branch`); `REJECTED` → the runner posts the findings as a PR comment.
+5. Read the exit code (0 merged, 3 approved-but-held, 1 rejected, 2 failed). On `REJECTED`: fix, push, re-run. **Max 2 rounds**, then ask the user.
+6. Cleanup: `git checkout main && git pull --ff-only origin main && git branch -d <old-branch> && git fetch --prune`.
+
+### Manual path — `cardine-review-pr.sh start <n>`
+
+For when the daemon is not running or a human review is wanted.
+
+1. Start `cardine-review-pr.sh start <n> --wait=900` as a background job. This writes the request file and polls for the transcript.
+2. The human opens `DeepSeek Harness (cardine-reviewer)` in Zed (profile installed once with `setup`). The reviewer reads the request and writes the three-block verdict to the transcript.
+3–6. Same gate, decision, merge, cleanup as the automated path.
+
+### Common to both paths
+
+- Every run writes its transcript to `docs/work/reviews/<timestamp>-pr<n>.md`; `cardine-review-gate.sh` appends a **Gate** block (tool-call count or auto-mode validation, `make check` on the host), and the runner appends a **Decision** block with the action it took.
+- The host gate (`make check`) runs independently of the reviewer and always blocks a merge when red. Read the Decision block, not the STATUS line.
+- Prefer `--dry-run` while a PR is still being discussed.
+
+**Mechanism — nobody sees the key.** The key lives in `~/.dsh/.env` (600). dsh reads it at boot; the cage masks that file. The LLM gateway daemon reads it on the host and exposes a socket — the key never enters the cage. A sibling started by Zed reads the key at its own boot. A subagent is a model session inside the running agent — it needs no key but inherits the parent's context and is depth-limited.
+
+- **No separate harness.** The reviewer is the `cardine` profile with one file swapped: `setup` copies its config into `cardine-reviewer` and installs `prompts/cardine-reviewer.AGENTS.md` there.
+- **Files are the protocol, not IPC.** Request → transcript → gate → decide → act. The folder is in the repo (`tmp/review/`), not `$XDG_RUNTIME_DIR`: measured 2026-12-11, bash could write the runtime dir but the agent's `read` tool could not see it.
+- **No sandbox mode escapes the cage here.** `danger-full-access` is banned repo-wide (generator, checks, docs). Full model: [reviewer.md](docs/architecture/reviewer.md). Gateway design: [llm-gateway-daemon.md](docs/work/specs/llm-gateway-daemon.md).
 
 **Mechanism (signing and push):** every cage variant of `cardine-bwrap` mounts `~/.ssh` and `~/.gitconfig` read-only and forwards the newest host `ssh-agent` socket that holds a key (a socket without a key is never inherited). The key is passphrase-protected and cannot be decrypted in the cage, so **the agent is required for commit signing as well as push/pull**: `commit.gpgsign=true` + SSH signing means every commit fails without it. The cage prints which agent it forwarded (`cardine-bwrap: ssh-agent …`); if signing fails, that line is the first thing to read. `gh` is logged in; the cage mounts `~/.config/gh/hosts.yml` read-only, so `gh pr create`/`gh api` work but `gh auth login` cannot from the cage. The URL rewrite `url.git@github.com:.insteadOf https://github.com/` is deliberate — leave an `https://` remote alone, git already routes it over SSH.
 
