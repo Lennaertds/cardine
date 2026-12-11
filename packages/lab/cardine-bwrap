@@ -349,7 +349,9 @@ WIDE_SECRETS=(
 for git_ro in "${HOME_DIR}/.ssh" "${HOME_DIR}/.gitconfig"; do
   [[ -e "$git_ro" ]] && ro_binds+=("$git_ro" "$git_ro")
 done
-has_key() { [[ -S "$1" ]] && SSH_AUTH_SOCK="$1" ssh-add -l 2>/dev/null | grep -qv 'no identities'; }
+# Exit code, never the message: ssh-add -l prints "no identities" only in an
+# English locale, so grepping its text took an empty agent for a keyed one.
+has_key() { [[ -S "$1" ]] && SSH_AUTH_SOCK="$1" ssh-add -l >/dev/null 2>&1; }
 ssh_sock=""
 if [[ -n "${SSH_AUTH_SOCK:-}" ]] && has_key "${SSH_AUTH_SOCK}"; then
   ssh_sock="${SSH_AUTH_SOCK}"

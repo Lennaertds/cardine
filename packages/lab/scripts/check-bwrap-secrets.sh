@@ -157,7 +157,9 @@ if [[ -z "${SSH_AUTH_SOCK:-}" ]]; then
   echo "SSHAGENT-ERFELIJK-ONBETROUWBAAR"
 fi
 if [[ -n "${SSH_AUTH_SOCK:-}" ]]; then
-  if ssh-add -l 2>/dev/null | grep -qv 'no identities'; then
+  # Exit code, not the English message: a localised ssh-add prints a different
+  # string and the old grep then read an empty agent as a keyed one.
+  if [[ -S "$SSH_AUTH_SOCK" ]] && ssh-add -l >/dev/null 2>&1; then
     echo "SSHAGENT-KEY"
   else
     echo "SSHAGENT-LEEG"

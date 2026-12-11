@@ -70,7 +70,11 @@ EOF
     # A stale overlay is the likely cause of a reviewer that "cannot check
     # anything"; overwrite unconditionally and copy every time.
     rm -f "$dir/reviewer.patch.yml"
-    sed "s#\${REPO_ROOT}#${REPO_ROOT}#g" "$OVERLAY" >"$dir/reviewer.patch.yml"
+    # Escape the replacement: '&' (and a backslash) would otherwise expand to
+    # the matched text, so a repo path containing them broke the overlay.
+    local repo_esc
+    repo_esc="$(printf '%s\n' "$REPO_ROOT" | sed 's/[&\\]/\\&/g')"
+    sed "s#\${REPO_ROOT}#${repo_esc}#g" "$OVERLAY" >"$dir/reviewer.patch.yml"
     say "wrote $dir/reviewer.patch.yml (repo: $REPO_ROOT)"
 }
 
@@ -149,7 +153,7 @@ write_log() {
     stamp="$(date -u +%Y-%m-%dT%H-%M-%SZ)"
     log="$log_dir/${stamp}-pr${pr}.md"
     verdict="$(grep -E '^STATUS: (MERGED|REJECTED|APPROVED)' <<<"$out" | tail -1 || true)"
-    [[ -d "$log_dir" ]] || die "log folder missing: $log_dir"
+    [[ -d "$log_dir" ]] || die "log folder missing: $log_dir — a stale checkout? The folder is part of this branch; run 'git checkout' from your terminal and never from the agent"
     {
         printf '# Review of PR #%s\n\n' "$pr"
         printf -- '- **Run:** %s (UTC), %s\n' "$stamp" "$([[ "$dry" -eq 1 ]] && echo 'dry run — nothing merged' || echo 'real run — may merge')"
