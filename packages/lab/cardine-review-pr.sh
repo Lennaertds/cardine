@@ -361,7 +361,7 @@ cmd_wait() {
     dir="$(request_dir)"
     touch "$dir/pr${pr}.waiting"
     [[ -s "$dir/pr${pr}.request" ]] || die "no request for PR #$pr — run: $0 start $pr"
-    local prompt="it has not started yet — open DeepSeek Harness (cardine-reviewer) in Zed, read $dir/pr${pr}.request, write your answer to $transcript"
+    local prompt="it has not started yet — open DeepSeek Harness (cardine-reviewer) in Zed, read $dir/pr${pr}.request, write your answer to $dir/pr${pr}.transcript"
     if [[ ! -s "$dir/pr${pr}.transcript" ]]; then
         [[ "$timeout" -eq 0 ]] && die "not judging yet: $prompt"
         say "waiting up to ${timeout}s for $dir/pr${pr}.transcript …"
