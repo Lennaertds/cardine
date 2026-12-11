@@ -558,7 +558,10 @@ auto_instructions() {
     local token origin text
     token="gate-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
     origin="$(git -C "$REPO_ROOT" remote get-url origin)"
-    text="# Automated PR review
+    # A heredoc, not a double-quoted string: a quote inside the instructions
+    # would close the string and the shell would try to run the rest.
+    text="$(cat <<EOF
+# Automated PR review
 
 This message is a new review. You have no earlier transcript, no shell, and no tools. Do not say you will go and read the PR. The diff below is the PR.
 
@@ -566,10 +569,10 @@ The host runs make check after you answer. It merges only when you answer APPROV
 That line is expected. It is not a finding and it is not a reason to reject.
 
 A finding is a defect you can quote from the diff. Name the path, what is wrong, and: read only
-If you would write "not a defect", leave it out. Findings is only defects. If there are none, Findings is the word none.
+If something is not a defect, leave it out. Findings is only defects. If there are none, Findings is the word none.
 A command you cannot run is not a defect. Do not claim a name is missing unless the diff shows the declaration and the name is absent from it. Do not call a value unused when the same diff prints it.
 
-Evidence is two or more lines. One line is: gate: not run
+Evidence is three lines. One line is: gate: not run
 One line is this exact token: ${token}
 One line is a path that appears in the diff, such as packages/lab/llm-gateway-daemon
 The token is in this message on purpose. Copying it binds the answer to this run. It is not a secret and not a finding.
@@ -579,11 +582,13 @@ PR number: and Base branch: below are the real task fields. Write at most 8 find
 Your answer is three blocks and then stop:
 ## Findings
 ## Evidence
-The last line is exactly STATUS: APPROVED | … or STATUS: REJECTED | …
+The last line is exactly STATUS: APPROVED | ... or STATUS: REJECTED | ...
 
 PR number: ${pr}
 Repository: ${REPO_ROOT} (origin: ${origin})
-Base branch: ${base}"
+Base branch: ${base}
+EOF
+)"
     if [[ "$dry" -eq 1 ]]; then
         text+=$'\n\nDRY RUN: inspect only. Answer STATUS: APPROVED or STATUS: REJECTED.'
     fi
