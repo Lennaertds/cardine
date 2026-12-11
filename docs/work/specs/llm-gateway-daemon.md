@@ -101,7 +101,7 @@ A bash script that:
 
 ```
 REQUEST (agent → daemon):
-  {"prompt": "<full review prompt including PR diff and make check output>"}
+  {"prompt": "<review task, then the PR diff. make check is not in the prompt>"}
 
 RESPONSE (daemon → agent):
   {"text": "<model response — the three-block verdict>"}
@@ -257,8 +257,6 @@ No changes. The pure function already handles all verdicts and gate exits.
       Base branch: <base>
       ## PR diff
       <gh pr diff output>
-      ## Host make check output
-      <make check output>
       DRY RUN: inspect only. Answer STATUS: APPROVED or STATUS: REJECTED.
    e. Sends prompt to llm-gateway.sock via curl
    f. Writes response to tmp/review/pr<n>.transcript

@@ -443,6 +443,8 @@ SERVICEEOF
 self_test() {
     local tmp sock pid py logf
     tmp="$(mktemp -d "${TMPDIR:-/tmp}/cardine-gw.XXXXXX")"
+    pid=""
+    trap '[[ -n "${pid:-}" ]] && kill "$pid" 2>/dev/null || true; rm -rf "$tmp"' RETURN
     mkdir -p "$tmp/dsh"
     printf 'DEEPSEEK_API_KEY=%s\n' 'self-test-key-not-a-secret' >"$tmp/dsh/.env"
     chmod 600 "$tmp/dsh/.env"

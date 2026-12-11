@@ -248,7 +248,11 @@ write_log() {
         printf -- '- **Commit:** %s\n' "$(git -C "$REPO_ROOT" rev-parse HEAD)"
         printf -- '- **Branch:** %s\n' "$(git -C "$REPO_ROOT" symbolic-ref --short HEAD 2>/dev/null || echo detached)"
         printf -- '- **Base:** %s\n' "${base:-unknown}"
-        printf -- '- **Exit code:** %s\n' "$rc"
+        if [[ "$rc" == "-" ]]; then
+            printf -- '- **Exit code:** see the Decision block\n'
+        else
+            printf -- '- **Exit code:** %s\n' "$rc"
+        fi
         printf -- '- **Duration:** %ss\n' "$secs"
         printf -- '- **Verdict:** %s\n\n' "${verdict:-none}"
         printf '## Task handed to the reviewer\n\n%s\n%s\n%s\n\n' "$task_fence" "$task" "$task_fence"
@@ -491,7 +495,7 @@ except Exception as e:
     # Log the task, not the diff. The diff stays in the request file (gitignored).
     # write_log sets REVIEW_LOG; do not rediscover the file with ls.
     unset CARDINE_GATE_SKIP_MAKE
-    write_log "$pr" "$dry" "$task" "$(cat "$transcript")" 0 0 "" "$base"
+    write_log "$pr" "$dry" "$task" "$(cat "$transcript")" - 0 "" "$base"
     log_path="$REVIEW_LOG"
     bash "$SELF_DIR/cardine-review-gate.sh" 0 "$log_path" - "$transcript" --mode auto || gate_rc=$?
 
@@ -509,7 +513,10 @@ except Exception as e:
     say "${final_status:-STATUS: (none)}"
     say "decision: $line"
 
-    # Act on the decision
+    # Act on the decision.
+    # REJECTED + gate exit 0 makes review-decision.sh print
+    # "hold real reviewer rejected". That matches hold* and returns 1.
+    # A line that matches nothing returns 2, never a silent 0.
     local merge_rc=0
     case "$line" in
         merge\ real\ *)
@@ -542,6 +549,8 @@ except Exception as e:
             return 3
             ;;
     esac
+    say "unhandled decision: $line"
+    return 2
 }
 
 # The prompt is the task plus the diff. `make check` is not in it: the gate
