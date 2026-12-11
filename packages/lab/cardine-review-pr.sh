@@ -361,7 +361,7 @@ cmd_wait() {
     dir="$(request_dir)"
     touch "$dir/pr${pr}.waiting"
     [[ -s "$dir/pr${pr}.request" ]] || die "no request for PR #$pr — run: $0 start $pr"
-    local prompt="it has not started yet — hand $dir/pr${pr}.request to a reviewer subagent, there is no separate reviewer model to boot"
+    local prompt="it has not started yet — open DeepSeek Harness (cardine-reviewer) in Zed, read $dir/pr${pr}.request, write your answer to $transcript"
     if [[ ! -s "$dir/pr${pr}.transcript" ]]; then
         [[ "$timeout" -eq 0 ]] && die "not judging yet: $prompt"
         say "waiting up to ${timeout}s for $dir/pr${pr}.transcript …"
@@ -380,7 +380,7 @@ cmd_wait() {
 
 # The agent's one command: write the request, wait, judge, act. Prints the
 # Decision block. It runs as a background job because it waits; the empty
-# transcript right after start means "start a reviewer subagent now".
+# transcript right after start means "start the reviewer sibling now".
 cmd_start() {
     local pr="${1:?PR number required}"
     shift
@@ -396,7 +396,7 @@ cmd_start() {
     cmd_wait "$pr" "$timeout" "${dry[@]}"
 }
 
-# Judge a transcript produced anywhere (by the subagent, or the terminal
+# Judge a transcript produced anywhere (by the sibling, or the terminal
 # sibling) and act on it. The reviewer never merges; this — its caller — does.
 # --no-act judges and prints the Decision without merging or commenting (the
 # reviewer itself runs it this way).
@@ -440,7 +440,7 @@ cmd_from_transcript() {
     fi
     # The runner decides: merge real (APPROVED + host gate green + not
     # --dry-run) is the only line this script acts on, and the reviewer's
-    # caller — the agent, a user of its subagent — is what runs it.
+    # caller — the agent that started the background job — is what runs it.
     if [[ "$line" == merge\ real\ * ]]; then
         local merge_rc=0
         gh pr merge "$pr" --squash --delete-branch >/dev/null 2>&1 || merge_rc=$?

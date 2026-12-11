@@ -42,7 +42,6 @@ ro_binds=()
 ro_try=()
 bind_try=()
 declare -A workspaces=()
-ws_docs_fallback=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --)
@@ -249,7 +248,7 @@ fi
 if [[ -S "$DOCKER_SOCK" && -w "$DOCKER_SOCK" ]]; then
   # Zorg dat de oudermap in de kooi bestaat (bwrap maakt geen tussendirs).
   add_dirs "/var/run"
-  args+=(--bind "$DOCKER_SOCK" "$DOCKER_SOCK")
+  args+=(--ro-bind "$DOCKER_SOCK" "$DOCKER_SOCK")
 else
   echo "cardine-bwrap: docker.sock bestaat/draait niet op de host ($DOCKER_SOCK)." >&2
   echo "cardine-bwrap: start Docker op de host en probeer opnieuw, bv." >&2
@@ -387,19 +386,16 @@ if [[ -n "${CARDINE_BWRAP_PROFILE:-}" ]]; then
     ws_docs="${HOME_DIR}/Documents"
     if [[ -z "${workspaces[$ws_docs]+x}" ]]; then
       add_dirs "${HOME_DIR}"
-      # This fallback activates when dsh did NOT pass a workspace bind (the
+      # # This fallback activates when dsh did NOT pass a workspace bind (the
       # caller normally does). It must be rw: when dsh skipped the workspace
       # bind, the cage has no write surface otherwise. The ro-bind variant
       # (CARDINE_BWRAP_READONLY=1) is for the reviewer profile, which has
-      # no reason to write. Until 2026-12-11 the else branch was also
-      # --ro-bind (a copy-paste mistake that made the cage read-only when
-      # dsh didn't provide a workspace bind — measured.
+      # no reason to write.
       if [[ "${CARDINE_BWRAP_READONLY:-0}" == 1 ]]; then
         args+=(--ro-bind "$ws_docs" "$ws_docs")
       else
         args+=(--bind "$ws_docs" "$ws_docs")
       fi
-      ws_docs_fallback=1
       workspaces["$ws_docs"]=1
     fi
   fi

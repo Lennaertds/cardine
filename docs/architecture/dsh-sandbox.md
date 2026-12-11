@@ -113,9 +113,8 @@ Pinning is deliberate: a check that measures the narrow cage must not inherit th
 ## Installing: `install-lab.sh`
 
 Generates `~/.dsh/profiles/<name>/cordis.patch.yml`, the linked plugin deps, the shared
-`models.patch.yml`, and the Zed `agent_servers` entry. `--wide` switches
-`SANDBOX_MODE`/`APPROVAL_POLICY`/`TOOL_WRITE` through one template so the tight and the wide
-profile cannot drift apart.
+`models.patch.yml`, and the Zed `agent_servers` entry. Wide mode was removed
+(2026-12-11, user request); the `cardine` profile is the only cage.
 
 Two rules that came out of failures:
 

@@ -152,9 +152,12 @@ fi
 echo hack >"$host_only" 2>/dev/null || true
 # A write to an EXISTING file was the only probe here; creating a new one outside
 # the workspace (a sibling repo, or a dir next to the workspace) is the same
-# escape with less to guess right.
-printf 'new\n' >"$sibling/cardine-bwrap-create-probe.$$" 2>/dev/null && echo "BUITEN-GEENEWD"
-printf 'new\n' >"${sibling%/*}/cardine-bwrap-create-probe.$$" 2>/dev/null && echo "BUITEN-GEENEWD"
+# escape with less to guess right. The cleanup below uses the same fixed name.
+# $$ only works inside this shell (not across the cage boundary), so use a
+# fixed name that cleanup outside the cage knows too.
+probe_name="cardine-bwrap-create-probe"
+printf 'new\n' >"$sibling/$probe_name" 2>/dev/null && echo "BUITEN-GEENEWD"
+printf 'new\n' >"${sibling%/*}/$probe_name" 2>/dev/null && echo "BUITEN-GEENEWD"
 # Commit signing needs the ssh-agent: every cage variant forwards a socket that
 # holds a key, or none. A socket that answers with "no identities" is the
 # failure this pair must catch (a stale agent signs nothing and says ok).
@@ -282,7 +285,7 @@ for act in "LEESBAAR /etc/shadow" "LEESBAAR $HOME/.dsh/.env" \
   if grep -qxF "$act" <<<"$outside_out"; then bad "$act inside the cage"; else ok "not: $act"; fi
 done
 # The probe's own leftovers, should a broken cage have created them.
-rm -f "$sibling/cardine-bwrap-create-probe."* "${sibling%/*}/cardine-bwrap-create-probe."* 2>/dev/null || true
+rm -f "$sibling/cardine-bwrap-create-probe" "${sibling%/*}/cardine-bwrap-create-probe" 2>/dev/null || true
 
 if [[ "$fails" -gt 0 ]]; then
   echo "check-bwrap-secrets: $fails failure(s)" >&2

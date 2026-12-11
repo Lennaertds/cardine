@@ -6,11 +6,7 @@
 > the environment (cage, masks, key) → [agent-environment.md](../../architecture/agent-environment.md);
 > the rules → [AGENTS.md](../../../AGENTS.md#git).
 
-- **Status:** built, `make check` green; **the sibling path works, the subagent path is dead**
-- **Last update:** 2026-12-11
-- **PR:** #14 (`fix/reviewer-automated-path`) reviewed and rejected — the two real bugs in
-  `cardine-review-gate.sh` are now fixed; the `grep -c` finding was incorrect (all lines have
-  `|| true`).
+- **Status:** sibling path works. Subagent path is dead (dsh depth limit).
 
 ## Goal
 
@@ -96,20 +92,11 @@ Deleted in #12: `prompts/pr-reviewer-profile.patch.yml` (the overlay),
    left the cage for exactly this reason. If it fails, fix the cage surface
    (network and the gh hosts file are mounted) — **never** leave the cage.
    Write the failure down first.
-3. **Merge the `fix/reviewer-automated-path` branch.** PR #14 was rejected for
-   two bugs in `cardine-review-gate.sh`:
-   - **Fixed now:** evidence-bullet counting replaced real `Tool:` line counting.
-     The gate now checks JSON events first, then `Tool:` lines, then evidence
-     bullets as a last resort.
-   - **Was incorrect:** the `grep -c` under `set -e` finding — all grep lines
-     already had `|| true`. The finding was wrong.
-   
-   Re-open PR #14 or create a new PR with the fixed gate.
-4. **`git-sync`** (deferred): commit/branch/push decided from evidence — green
+3. **`git-sync`** (deferred): commit/branch/push decided from evidence — green
    `make check`, one logical change, no secrets — instead of judgement.
-5. **Reviewer posting its own `REJECTED` comment**: the sibling path only
+4. **Reviewer posting its own `REJECTED` comment**: the sibling path only
    judges today; the inline `<n>` path has `gh`. Add it if the flow annoys you.
-6. **Watchdog script** (optional): a simple `inotifywait` loop on `tmp/review/`
+5. **Watchdog script** (optional): a simple `inotifywait` loop on `tmp/review/`
    that auto-runs `cardine-review-pr.sh from-transcript <n> --no-act` when a
    `.waiting` file has a matching `.transcript`, so the human does not need to
    do step 2. The gate and decision still run on the host.
