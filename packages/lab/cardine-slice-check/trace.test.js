@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { appendTrace, failureOf, remember, tailOf, takeFails } from "./index.js";
 
 function result(text, { isError = false, turn = 1 } = {}) {
@@ -42,6 +42,14 @@ test("a non-zero exit keeps the command and the stderr tail, without the secret"
 
 test("exit 0 is not a fail even when the tool set isError", () => {
   assert.equal(failureOf(call, result("ok\n[exit code: 0]", { isError: true })), null);
+});
+
+test("every assignment on a line is redacted", () => {
+  const fail = failureOf(call, result("token=abcdefghij password=klmnopqrstuv\n[exit code: 1]"));
+  assert.equal(fail.stderr.includes("abcdefghij"), false);
+  assert.equal(fail.stderr.includes("klmnopqrstuv"), false);
+  assert.match(fail.stderr, /token=\[redacted\]/);
+  assert.match(fail.stderr, /password=\[redacted\]/);
 });
 
 test("a prose line that says secret is kept", () => {
@@ -100,4 +108,17 @@ test("the trace file keeps the last 200 lines", () => {
   const leftovers = readdirSync(join(cwd, "tmp")).filter((name) => name.endsWith(".tmp"));
   assert.equal(leftovers.length, 0);
   assert.equal(existsSync(join(cwd, "tmp/agent-trace.jsonl")), true);
+});
+
+test("a trace that starts mid-line keeps only whole records", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "cardine-trace-cut-"));
+  const path = join(cwd, "tmp");
+  mkdirSync(path);
+  const whole = JSON.stringify({ t: "t", session: "s", turn: 1, cwd, fails: [] });
+  writeFileSync(join(path, "agent-trace.jsonl"), `{"turn":\n${whole}\n`);
+  appendTrace(cwd, { t: "t", session: "s", turn: 2, cwd, fails: [] });
+  const lines = readFileSync(join(path, "agent-trace.jsonl"), "utf8").trim().split("\n");
+  for (const line of lines) JSON.parse(line);
+  assert.equal(JSON.parse(lines.at(-1)).turn, 2);
+  assert.equal(lines.some((line) => line.includes('{"turn":')), false);
 });

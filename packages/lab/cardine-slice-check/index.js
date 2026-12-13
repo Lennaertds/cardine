@@ -7,7 +7,6 @@ const name = "cardine-slice-check";
 const steers = new WeakMap();
 
 const TRACE_KEEP = 200;
-const TRACE_READ_MAX = 256 * 1024;
 const TAIL_LINES = 20;
 const LINE_MAX = 500;
 const CMD_MAX = 200;
@@ -45,7 +44,7 @@ function redactLine(line) {
     return "[redacted]";
   }
   return cut.replace(
-    /\b((?:api[_-]?key|secret|token|password|passwd)\s*[:=]\s*)(\S{8,})/i,
+    /\b((?:api[_-]?key|secret|token|password|passwd)\s*[:=]\s*)(\S{8,})/gi,
     "$1[redacted]",
   );
 }
@@ -160,22 +159,34 @@ function forget(session) {
   }
 }
 
-// Only the tail of the file is read, so a trace that grew past the cap
-// is not loaded whole. The write is a temp file plus rename, so a crash
-// does not leave a half line as the record.
+// Walk back from the end until there are TRACE_KEEP complete JSON lines.
+// A chunk that starts mid-line is not kept: only a line that parses is
+// written back, so a cut never becomes a record.
 function readLastLines(path) {
   const fd = openSync(path, "r");
   try {
-    const size = fstatSync(fd).size;
-    const chunk = Math.min(size, TRACE_READ_MAX);
-    const buf = Buffer.alloc(chunk);
-    readSync(fd, buf, 0, chunk, size - chunk);
-    let text = buf.toString("utf8");
-    if (chunk < size) {
-      const nl = text.indexOf("\n");
-      if (nl >= 0) text = text.slice(nl + 1);
+    let offset = fstatSync(fd).size;
+    let pending = "";
+    const newestFirst = [];
+    while (offset > 0 && newestFirst.length < TRACE_KEEP) {
+      const chunk = Math.min(64 * 1024, offset);
+      offset -= chunk;
+      const buf = Buffer.alloc(chunk);
+      readSync(fd, buf, 0, chunk, offset);
+      const parts = `${buf.toString("utf8")}${pending}`.split("\n");
+      pending = offset > 0 ? (parts.shift() ?? "") : "";
+      for (let i = parts.length - 1; i >= 0 && newestFirst.length < TRACE_KEEP; i -= 1) {
+        const line = parts[i];
+        if (!line) continue;
+        try {
+          JSON.parse(line);
+        } catch {
+          continue;
+        }
+        newestFirst.push(line);
+      }
     }
-    return text.split("\n").filter((line) => line.length > 0);
+    return newestFirst.reverse();
   } finally {
     closeSync(fd);
   }
