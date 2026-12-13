@@ -4,6 +4,11 @@
 
 - **Item:** [BACKLOG.md](../BACKLOG.md) · branch `feat/<slug>`
 - **Status:** open | in progress | done (→ delete)
+- **Type:** feat | fix | docs | refactor | chore
+- **Area:** harness | packages | kit | research | docs
+- **Priority:** P0 | P1 | P2 | P3
+
+Priority is not the type and not the area. P0: broken now. P1: blocks the current goal. P2: the next real piece of work. P3: real, not now.
 
 ## Goal
 

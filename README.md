@@ -68,6 +68,8 @@ Omitting `--profile` installs kern, solo and logging only. Explicit `--modules` 
 - The profiles are `cardine` and `cardine-reviewer` ([ADR 0021](docs/decisions/0021-the-only-profiles-are-cardine-and-cardine-reviewer.md)). `CARDINE_BWRAP_WIDE` is refused.
 - If bwrap or a mount fails, the script exits non-zero. There is no fallback onto the host shell.
 
+**How work lands.** A question is an answer. A change of behavior starts as a spec in `docs/work/specs/` with a type, an area, and a priority, and no code is edited before that file exists. One finished spec is one branch and one pull request. An independent reviewer merges, or writes the findings back onto the spec. The remote branch is deleted when the pull request merges. The scale and the loop: [docs/how-to/work.md](docs/how-to/work.md). The rules an agent follows: [AGENTS.md](AGENTS.md).
+
 **Gates and index.**
 
 - `cardine-secrets-guard` can only deny. It resolves paths with `realpath` and a walk to the nearest existing ancestor, so `..` and symlinks do not slip past a string match. `.env` (except `*.example`), private keys, `.pem`, `.p12` and `.pfx` are refused even inside the workspace. On profile `cardine` the plugin is not registered. `make secrets-check` still runs the unit tests and treats that absence as expected.

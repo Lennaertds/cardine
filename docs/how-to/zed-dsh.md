@@ -126,7 +126,7 @@ The shell goes through `packages/lab/cardine-bwrap`. It binds the workspace, so 
 
 ## make check
 
-`packages/lab/cardine-slice-check` listens on `agent/turn-stopping`. A red `make check` sends the agent back, at most twice. The known stop "no app, CHECK empty" does not ([ADR 0001](../decisions/0001-runtime-stack-deliberately-deferred-until-an-explicit-pi-or-ts-choice.md)). A thread from before this insert does not see the hook.
+`packages/lab/cardine-slice-check` listens on `agent/turn-stopping`. A red `make check` sends the agent back, at most twice, and a check that runs longer than two minutes is stopped so the turn can close. A finished answer with no tool call must reach `step/end`; otherwise the plugin cancels the turn, and if dsh's own loop is stuck a side process kills dsh so Zed's prompt request returns. The known stop "no app, CHECK empty" does not ([ADR 0001](../decisions/0001-runtime-stack-deliberately-deferred-until-an-explicit-pi-or-ts-choice.md)). A thread from before this insert does not see the hook. Restart dsh after changing the plugin (`pkill -f '/.local/bin/dsh'`).
 
 ## Verification
 

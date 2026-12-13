@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Added
+- **A rejection is written back onto the spec.** `cardine-review-pr.sh`
+  appends a Review block to each spec in the PR diff and pushes that commit.
+  It does not rewrite the rest of the spec.
+- **After a merge the local branch is deleted when git agrees.** The remote
+  branch was already removed by `--delete-branch`. The local tracking ref
+  still matches until prune, so `git branch -d` runs first and accepts it.
+  Prune runs after. A refusal is printed. `-D` is not used.
+
 ### Fixed
 - **A failed command keeps its own error.** dsh treats stderr containing
   `bwrap: ` as a dead runner and drops the output. Status lines from
