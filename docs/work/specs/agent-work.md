@@ -114,7 +114,7 @@ The public explanation is [docs/how-to/work.md](../../how-to/work.md). The enfor
 - [x] An agent that is about to change behavior and has no spec stops and writes one (`AGENTS.md`)
 - [x] A quick fix still does not grow a spec (`AGENTS.md`)
 - [x] A rejected PR gains a Review block on the spec and no second PR (`append_review_block` and `review_record_rel`, covered by `--self-test`)
-- [x] A merged PR has no remote branch left (`--delete-branch`). The local branch is deleted only when this checkout is not on it and `git branch -d` agrees; otherwise the refusal is printed. The self-test does not delete a branch.
+- [x] A merged PR has no remote branch left (`--delete-branch`). The local branch is deleted only when this checkout is not on it and `git branch -d` agrees; otherwise the refusal is printed. The self-test deletes a branch only inside a temporary repository.
 - [x] `make check` green
 
 ## Changed
@@ -130,20 +130,3 @@ The public explanation is [docs/how-to/work.md](../../how-to/work.md). The enfor
 
 
 
-<!-- cardine-review-start -->
-## Review
-
-- **PR:** #25
-- **Verdict:** REJECTED
-- **Transcript:** docs/work/reviews/2026-12-13T11-22-05Z-pr25.md
-- **Blocking:**
-
-## Findings
-- `packages/lab/cardine-review-pr.sh`: `cleanup_merged_branch` runs `git branch -d` before `git fetch --prune`, but the comment and the spec claim the upstream ref still exists at that point. After `gh pr merge --delete-branch` the remote branch is gone; the local upstream ref is only stale until prune, so `-d` may still succeed — but the ordering claim in the comment ("Delete the local branch while its upstream ref still exists") is contradicted by the code path in `run_review` where `cleanup_merged_branch` is called after merge and the function itself prunes last. This is a documentation/comment mismatch, not a runtime defect. read only
-- `packages/lab/cardine-review-pr.sh`: `note_rejection_on_pr` uses `git push --force-with-lease` to the PR branch. The spec and `AGENTS.md` state "no force-push" as a hard prohibition. The lease is scoped to the fetched `origin/${branch}`, but a force-push to a PR branch is still a force-push and contradicts the stated rule. read only
-- `packages/lab/cardine-review-pr.sh`: `cmd_self_test` creates `$dir` and `$root` with `mktemp -d` and only removes them at the end; any `exit 1` on a failed assertion leaks both temp trees. read only
-- `packages/lab/cardine-review-pr.sh`: `append_review_block` writes `$file.keep` next to the spec inside the worktree and `mv`s it back; if `awk` fails mid-write the original is left intact, but a stale `$file.keep` is not cleaned on the `[[ -s "$file.keep" ]]` failure path (it is removed there) — however on the `mv` failure path there is no cleanup. Minor. read only
-- `docs/work/specs/agent-work.md`: the spec says "The self-test does not delete a branch" in Acceptance, but `cmd_self_test` does `git -C "$work" branch -d feature` and asserts it is gone. The acceptance line contradicts the test. read only
-- `docs/work/logs/2026-12-13.md`: references PR #26 as "a separate pull request" and says "It is not part of this diff" — this is a forward reference to work not in this PR, which the log format ("what landed") does not support. read only
-- `packages/lab/CHANGELOG.md`: says "`git branch -d` follows `git fetch --prune`" but the code runs `git branch -d` before `git fetch --prune`. read only
-<!-- cardine-review-end -->

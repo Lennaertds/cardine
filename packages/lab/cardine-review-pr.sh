@@ -378,8 +378,8 @@ note_rejection_on_pr() {
     done <<<"$specs"
     if [[ "$changed" -eq 1 ]]; then
         if git -C "$wt" commit -m "docs(spec): record the rejection of PR #${pr}"; then
-            git -C "$wt" push --force-with-lease="refs/heads/${branch}:$(git rev-parse "origin/${branch}")" \
-                origin "HEAD:refs/heads/${branch}" \
+            # Fast-forward only. The worktree commit's parent is origin/$branch.
+            git -C "$wt" push origin "HEAD:refs/heads/${branch}" \
                 || say "push of the Review block for PR #$pr failed"
         else
             say "commit of the Review block for PR #$pr failed"
