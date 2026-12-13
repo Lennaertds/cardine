@@ -127,3 +127,4 @@ The public explanation is [docs/how-to/work.md](../../how-to/work.md). The enfor
 - 2026-12-13: a fenced example is not the Review block. Earlier rejection text is not part of this spec. The review files of those runs are not in this diff.
 - 2026-12-13: the Review block is a marked span, so replacing it does not delete `## Acceptance` or `## Changed`. `git branch -d` runs before `git fetch --prune`, while the upstream ref still exists.
 - 2026-12-13: a failed spec update does not push. The Review block is only written when write_log set a review path. The self-test asserts the feature commit is not an ancestor of main after the squash, and git branch -d still removes it.
+- 2026-12-13: if the branch moved between fetch and push, the Review commit is replayed onto the new tip and pushed once more. A failed push is reported and not forced.

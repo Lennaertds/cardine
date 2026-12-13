@@ -393,11 +393,26 @@ note_rejection_on_pr() {
         say "Review block not pushed: a spec could not be updated"
     elif [[ "$changed" -eq 1 ]]; then
         if git -C "$wt" commit -m "docs(spec): record the rejection of PR #${pr}"; then
-            # Fast-forward only. The worktree commit's parent is origin/$branch.
-            git -C "$wt" push origin "HEAD:refs/heads/${branch}" \
-                || say "push of the Review block for PR #$pr failed"
+            # Fast-forward only. If the branch moved after the fetch, replay
+            # this one commit onto the new tip and push once more. No force.
+            if ! git -C "$wt" push origin "HEAD:refs/heads/${branch}"; then
+                local tip
+                tip="$(git -C "$wt" rev-parse HEAD)"
+                say "push of the Review block for PR #$pr was not a fast-forward; fetching once more"
+                if git fetch origin "$branch" \
+                    && git -C "$wt" reset --hard "origin/${branch}" \
+                    && git -C "$wt" cherry-pick "$tip" \
+                    && git -C "$wt" push origin "HEAD:refs/heads/${branch}"; then
+                    say "Review block pushed after the branch moved"
+                else
+                    git -C "$wt" cherry-pick --abort >/dev/null 2>&1 || true
+                    say "Review block not pushed for PR #$pr"
+                    failed=1
+                fi
+            fi
         else
             say "commit of the Review block for PR #$pr failed"
+            failed=1
         fi
     fi
     git worktree remove --force "$wt" || true
