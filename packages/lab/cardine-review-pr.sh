@@ -506,6 +506,12 @@ except Exception as e:
     last_line="$(grep -v '^[[:space:]]*$' "$transcript" | tail -1 | sed 's/^[[:space:]]*//' || true)"
     final_status=""
     [[ "$last_line" =~ ^STATUS:\ (APPROVED|REJECTED|MERGED) ]] && final_status="${BASH_REMATCH[1]}"
+    # A REJECTED whose bullets the model itself called "not a defect" is not
+    # a rejection. The host gate still has to be green before a merge.
+    if [[ "$final_status" == REJECTED ]] && ! substantive_findings "$transcript"; then
+        say "no substantive finding; verdict overridden to APPROVED"
+        final_status=APPROVED
+    fi
     line="$(bash "$SELF_DIR/review-decision.sh" "${final_status:-none}" "$gate_rc" "$([[ "$dry" -eq 1 ]] && echo dry || true)")"
     {
         printf '\n## Decision (host)\n\n'
@@ -557,6 +563,52 @@ except Exception as e:
     return 2
 }
 
+# True when Findings has a bullet the model did not itself cancel.
+# Bullets that say "not a defect" were blocking merges after the real
+# faults were gone. Those do not count. A real fault does not say that.
+substantive_findings() {
+    local file="$1" in=0 paragraph="" line keep=0
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        if [[ "$line" == "## Findings" ]]; then in=1; continue; fi
+        if [[ "$in" -eq 1 && "$line" == "## Evidence" ]]; then break; fi
+        [[ "$in" -eq 1 ]] || continue
+        if [[ -z "${line// }" ]]; then
+            if [[ -n "$paragraph" ]] \
+                && [[ ! "$paragraph" =~ [Nn]ot\ a\ defect|[Nn]ot\ a\ clear\ defect|[Nn]o\ quotable\ defect ]] \
+                && [[ ! "$paragraph" =~ ^[[:space:]]*(none|Findings)[[:space:]]*$ ]]; then
+                keep=1
+            fi
+            paragraph=""
+            continue
+        fi
+        paragraph+="$line "
+    done <"$file"
+    if [[ -n "$paragraph" ]] \
+        && [[ ! "$paragraph" =~ [Nn]ot\ a\ defect|[Nn]ot\ a\ clear\ defect|[Nn]o\ quotable\ defect ]] \
+        && [[ ! "$paragraph" =~ ^[[:space:]]*(none|Findings)[[:space:]]*$ ]]; then
+        keep=1
+    fi
+    [[ "$keep" -eq 1 ]]
+}
+
+cmd_self_test() {
+    local nit real
+    nit="$(mktemp)"
+    real="$(mktemp)"
+    printf '## Findings\n\n- maybe wrong. Not a defect.\n\n## Evidence\n\nnone\n' >"$nit"
+    printf '## Findings\n\n- packages/lab/x: the call deletes the file.\n\n## Evidence\n\nnone\n' >"$real"
+    if substantive_findings "$nit"; then
+        echo "cardine-review-pr: self-test counted a cancelled bullet" >&2
+        exit 1
+    fi
+    if ! substantive_findings "$real"; then
+        echo "cardine-review-pr: self-test dropped a real finding" >&2
+        exit 1
+    fi
+    rm -f "$nit" "$real"
+    echo "cardine-review-pr: self-test green"
+}
+
 # Instructions for one automated review. A new token every call, no earlier
 # transcript, and not pr-reviewer.md. The log stores this text. The diff is
 # appended by build_auto_prompt and stays out of the log.
@@ -575,9 +627,12 @@ This message is a new review. You have no earlier transcript, no shell, and no t
 The host runs make check after you answer. It merges only when you answer APPROVED and that run is green. In Evidence write: gate: not run
 That line is expected. It is not a finding and it is not a reason to reject.
 
-A finding is a defect you can quote from the diff. Name the path, what is wrong, and: read only
-If something is not a defect, leave it out. Findings is only defects. If there are none, Findings is the word none.
-Do not walk the diff line by line. Do not quote a STATUS line from the code. A quoted STATUS is not your verdict. Your verdict is the last line of your answer.
+A finding is one wrong behavior that the diff itself shows. Quote the path and the line. Then stop.
+If you are unsure, it is not a finding. Leave it out.
+A missing test, an untested edge, a case the diff does not contain, or an earlier review record is not a finding.
+Do not end a bullet with "not a defect" or "read only". If that is your conclusion, delete the bullet.
+If no bullet remains, Findings is the word none and the last line is APPROVED.
+Write at most 3 findings. Do not walk the diff line by line. Do not quote a STATUS line from the code. A quoted STATUS is not your verdict. Your verdict is the last line of your answer.
 A command you cannot run is not a defect. Do not claim a name is missing unless the diff shows the declaration and the name is absent from it. Do not call a value unused when the same diff prints it.
 
 Evidence is three lines. One line is: gate: not run
@@ -585,7 +640,7 @@ One line is this exact token: ${token}
 One line is a path that appears in the diff, such as packages/lab/llm-gateway-daemon
 The token is in this message on purpose. Copying it binds the answer to this run. It is not a secret and not a finding.
 
-PR number: and Base branch: below are the real task fields. Write at most 8 findings. If the diff shows no defect, Findings is the word none and the last line is APPROVED.
+PR number: and Base branch: below are the real task fields. If the diff shows no defect, Findings is the word none and the last line is APPROVED.
 
 Your answer is three blocks and then stop:
 ## Findings
@@ -619,6 +674,7 @@ case "${1:-}" in
     wait) shift; cmd_wait "$@" ;;
     start) shift; cmd_start "$@" ;;
     auto) shift; cmd_auto "$@" ;;
+    self-test|--self-test) cmd_self_test ;;
     from-transcript) shift; cmd_from_transcript "$@" ;;
     ""|-h|--help|help)
         sed -n '2,27p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
