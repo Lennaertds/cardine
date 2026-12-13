@@ -73,6 +73,7 @@ Priority: the **bachelorproef** (four search layers I0–I3, tokens per solved t
 | [cardine-mcp-monitor](specs/cardine-mcp-monitor.md) | lab/mcp | MCP observability: latency, token cost, error tracking, usage dashboards per tool/server |
 | [@cardine/mcp-provider SDK](specs/cardine-mcp-provider-sdk.md) | lab/mcp | TypeScript SDK for production MCP servers with built-in OAuth, sampling, rate limiting, audit |
 | [MCP enterprise template (kit)](specs/cardine-mcp-enterprise-template.md) | kit | Enterprise MCP adoption template: production server, gateway, security scan, adoption guide |
+| [Learning assessment — three good fits](../../bron/bronnen.md) | research | Three learning areas assessed against Cardine (2026-12-11). 1. **Vector DB & Knowledge Graphs** — directly I3 (BACKLOG 4, 6); §52, §146; library choice before first measurement run. **High — fits now**. 2. **Observability / Tracing** — infra exists (docs, spec); tokenlogger first, OTel after app exists. **Medium — after bachelorproef**. 3. **Cloud Deployment / CI/CD** — no runtime yet (ADR 0001); local-first philosophy. **Low — separate project**. |
 
 ## Parked
 
