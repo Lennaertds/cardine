@@ -164,6 +164,8 @@ function readLastLines(path) {
       offset -= chunk;
       const buf = Buffer.alloc(chunk);
       readSync(fd, buf, 0, chunk, offset);
+      // pending is the unfinished line at the start of the newer chunk.
+      // The older chunk ends that line, so the fragment is appended here.
       const parts = `${buf.toString("utf8")}${pending}`.split("\n");
       pending = offset > 0 ? (parts.shift() ?? "") : "";
       for (let i = parts.length - 1; i >= 0 && newestFirst.length < TRACE_KEEP; i -= 1) {
@@ -274,4 +276,4 @@ function apply(ctx) {
   });
 }
 
-export { apply, name, tailOf, failureOf, appendTrace, remember, takeFails };
+export { apply, name, tailOf, failureOf, appendTrace, readLastLines, remember, takeFails };

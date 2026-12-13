@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
-import { appendTrace, failureOf, remember, tailOf, takeFails } from "./index.js";
+import { appendTrace, failureOf, readLastLines, remember, tailOf, takeFails } from "./index.js";
 
 function result(text, { isError = false, turn = 1 } = {}) {
   return {
@@ -131,4 +131,19 @@ test("a trace that starts mid-line keeps only whole records", () => {
   for (const line of lines) JSON.parse(line);
   assert.equal(JSON.parse(lines.at(-1)).turn, 2);
   assert.equal(lines.some((line) => line.includes('{"turn":')), false);
+});
+
+test("a record that crosses a 64 KiB read stays one line", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "cardine-trace-span-"));
+  const path = join(cwd, "tmp");
+  mkdirSync(path);
+  const crossing = JSON.stringify({ t: "t", session: "s", turn: 7, cwd, note: "x".repeat(70 * 1024) });
+  const filler = `${JSON.stringify({ t: "t", session: "s", turn: 0, cwd, fails: [] })}\n`;
+  const file = `${filler}${crossing}\n${filler}`;
+  const cut = file.length - 64 * 1024;
+  assert.ok(cut > filler.length && cut < filler.length + crossing.length);
+  writeFileSync(join(path, "agent-trace.jsonl"), file);
+  const kept = readLastLines(join(path, "agent-trace.jsonl"));
+  assert.equal(kept.includes(crossing), true);
+  for (const line of kept) JSON.parse(line);
 });
