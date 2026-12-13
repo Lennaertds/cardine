@@ -317,26 +317,26 @@ review_record_rel() {
     printf '%s\n' "$rel"
 }
 
-# One current Review block, outside any code fence. A heading inside a
-# fence is an example in the spec, not the block. A later rejection
-# replaces the previous block. Everything above it stays.
+# One current Review block, between markers. A later rejection replaces
+# that span only, so ## Acceptance or ## Changed after it stays. A
+# "## Review" inside a code fence has no markers and is left alone.
 append_review_block() {
     local file="$1" pr="$2" transcript="$3" findings="$4"
     [[ -f "$file" ]] || return 1
     awk '
-        BEGIN { fence = 0 }
-        /^```/ { fence = !fence }
-        fence == 0 && /^## Review$/ { exit }
-        { print }
+        /<!-- cardine-review-start -->/ { skip = 1; next }
+        /<!-- cardine-review-end -->/ { skip = 0; next }
+        skip != 1 { print }
     ' "$file" >"$file.keep"
     mv "$file.keep" "$file"
     {
-        printf '\n## Review\n\n'
+        printf '\n<!-- cardine-review-start -->\n## Review\n\n'
         printf -- '- **PR:** #%s\n' "$pr"
         printf -- '- **Verdict:** REJECTED\n'
         printf -- '- **Transcript:** %s\n' "$transcript"
         printf -- '- **Blocking:**\n\n'
         printf '%s\n' "$findings"
+        printf '<!-- cardine-review-end -->\n'
     } >>"$file"
 }
 
@@ -384,35 +384,33 @@ note_rejection_on_pr() {
 }
 
 # After a merge the remote branch is already deleted (--delete-branch).
-# Prune the remote-tracking ref. Delete the local branch only when this
-# checkout is not on it and git agrees it is merged. Never switch the
-# caller's branch, and never use -D.
+# Delete the local branch while its upstream ref still exists: git then
+# treats a fully pushed branch as merged. Prune after that. Never switch
+# the caller's branch, and never use -D.
 cleanup_merged_branch() {
     local branch="$1" cur
     [[ -n "$branch" ]] || return 0
-    git fetch --prune origin || { say "fetch --prune failed"; return 0; }
     cur="$(git rev-parse --abbrev-ref HEAD)"
     if [[ "$cur" == "$branch" ]]; then
         say "local branch $branch not deleted: this checkout is on it. Not switching branches. Not using -D."
-        return 0
-    fi
-    if git show-ref --verify --quiet "refs/heads/${branch}"; then
+    elif git show-ref --verify --quiet "refs/heads/${branch}"; then
         if git branch -d "$branch"; then
             say "deleted local branch $branch"
         else
             say "local branch $branch not deleted: git branch -d refused. Not using -D."
         fi
     fi
+    git fetch --prune origin || say "fetch --prune failed"
 }
 
 cmd_self_test() {
     local dir file rel n
     dir="$(mktemp -d)"
     file="$dir/spec.md"
-    printf '# Spec\n\n## Goal\n\nkeep\n\n```markdown\n## Review\n\nexample\n```\n\n## Slices\n\n1. stay\n' >"$file"
+    printf '# Spec\n\n## Goal\n\nkeep\n\n```markdown\n## Review\n\nexample\n```\n\n<!-- cardine-review-start -->\n## Review\n\nold\n<!-- cardine-review-end -->\n\n## Acceptance\n\n- [ ] item\n' >"$file"
     append_review_block "$file" 9 "docs/work/reviews/x.md" $'1. packages/lab/x: broken\n'
     grep -q '## Goal' "$file" || { echo "cardine-review-pr: self-test rewrote the spec" >&2; exit 1; }
-    grep -q '## Slices' "$file" || { echo "cardine-review-pr: self-test dropped the slices" >&2; exit 1; }
+    grep -q '## Acceptance' "$file" || { echo "cardine-review-pr: self-test dropped Acceptance" >&2; exit 1; }
     grep -q 'example' "$file" || { echo "cardine-review-pr: self-test ate the fenced example" >&2; exit 1; }
     grep -q 'keep' "$file" || { echo "cardine-review-pr: self-test dropped the goal" >&2; exit 1; }
     grep -q -- '- \*\*PR:\*\* #9' "$file" || { echo "cardine-review-pr: self-test wrote no PR line" >&2; exit 1; }
@@ -421,6 +419,7 @@ cmd_self_test() {
     n="$(awk 'BEGIN { fence = 0; n = 0 } /^```/ { fence = !fence } fence == 0 && /^## Review$/ { n++ } END { print n }' "$file")"
     [[ "$n" -eq 1 ]] || { echo "cardine-review-pr: self-test left $n Review blocks outside fences" >&2; exit 1; }
     grep -q 'example' "$file" || { echo "cardine-review-pr: self-test ate the fenced example on replace" >&2; exit 1; }
+    grep -q '## Acceptance' "$file" || { echo "cardine-review-pr: self-test dropped Acceptance on replace" >&2; exit 1; }
     grep -q 'docs/work/reviews/y.md' "$file" || { echo "cardine-review-pr: self-test did not replace the Review block" >&2; exit 1; }
     grep -q 'docs/work/reviews/x.md' "$file" && { echo "cardine-review-pr: self-test kept the old Review block" >&2; exit 1; }
     rel="$(review_record_rel "$REPO_ROOT/docs/work/reviews/2026-12-13T00-00-00Z-pr1.md")" \
