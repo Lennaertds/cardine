@@ -300,6 +300,16 @@ pr_head() {
     printf '%s\n' "$head"
 }
 
+# The review record lives in the repo. Anything else (a temp path, an
+# absolute path outside the tree) is refused, so the spec never stores it.
+review_record_rel() {
+    local path="$1" rel
+    [[ "$path" == "$REPO_ROOT"/* ]] || return 1
+    rel="${path#"$REPO_ROOT"/}"
+    [[ "$rel" == docs/work/reviews/*-pr*.md ]] || return 1
+    printf '%s\n' "$rel"
+}
+
 # One Review block on a spec. A second call with the same transcript path
 # does not append again, and the rest of the file is left as it was.
 append_review_block() {
@@ -331,6 +341,10 @@ note_rejection_on_pr() {
         say "no spec in PR #$pr; findings stay on the PR comment"
         return 0
     fi
+    rel="$(review_record_rel "$transcript_path")" || {
+        say "review record is not docs/work/reviews/<file>-pr<n>.md; Review block not written"
+        return 0
+    }
     git fetch origin "$branch" || { say "fetch of $branch failed; Review block not written"; return 0; }
     wt="$(mktemp -d /tmp/cardine-review-wt.XXXXXX)"
     if ! git worktree add --detach "$wt" "origin/${branch}"; then
@@ -338,7 +352,6 @@ note_rejection_on_pr() {
         rm -rf "$wt"
         return 0
     fi
-    rel="${transcript_path#"$REPO_ROOT"/}"
     while IFS= read -r spec; do
         [[ -n "$spec" && -f "$wt/$spec" ]] || continue
         append_review_block "$wt/$spec" "$pr" "$rel" "$findings" || true
@@ -359,19 +372,17 @@ note_rejection_on_pr() {
 }
 
 # After a merge the remote branch is already deleted (--delete-branch).
-# Drop the remote-tracking ref, then delete the local branch only when
-# git agrees it is merged. A refusal is printed. -D is never used.
+# Prune the remote-tracking ref. Delete the local branch only when this
+# checkout is not on it and git agrees it is merged. Never switch the
+# caller's branch, and never use -D.
 cleanup_merged_branch() {
     local branch="$1" cur
     [[ -n "$branch" ]] || return 0
     git fetch --prune origin || { say "fetch --prune failed"; return 0; }
     cur="$(git rev-parse --abbrev-ref HEAD)"
     if [[ "$cur" == "$branch" ]]; then
-        if ! git checkout main; then
-            say "still on $branch; checkout of main failed, so the local branch stays"
-            return 0
-        fi
-        git pull --ff-only origin main || say "pull of main failed"
+        say "local branch $branch not deleted: this checkout is on it. Not switching branches. Not using -D."
+        return 0
     fi
     if git show-ref --verify --quiet "refs/heads/${branch}"; then
         if git branch -d "$branch"; then
@@ -383,7 +394,7 @@ cleanup_merged_branch() {
 }
 
 cmd_self_test() {
-    local dir file before after
+    local dir file before after rel
     dir="$(mktemp -d)"
     file="$dir/spec.md"
     printf '# Spec\n\n## Goal\n\nkeep\n' >"$file"
@@ -396,6 +407,14 @@ cmd_self_test() {
     append_review_block "$file" 9 "docs/work/reviews/x.md" "again"
     after="$(wc -c <"$file")"
     [[ "$before" -eq "$after" ]] || { echo "cardine-review-pr: self-test appended a second block" >&2; exit 1; }
+    rel="$(review_record_rel "$REPO_ROOT/docs/work/reviews/2026-12-13T00-00-00Z-pr1.md")" \
+        || { echo "cardine-review-pr: self-test rejected a review record" >&2; exit 1; }
+    [[ "$rel" == "docs/work/reviews/2026-12-13T00-00-00Z-pr1.md" ]] \
+        || { echo "cardine-review-pr: self-test kept a bad relative path: $rel" >&2; exit 1; }
+    if review_record_rel "/tmp/pr1.md"; then
+        echo "cardine-review-pr: self-test accepted a path outside the repo" >&2
+        exit 1
+    fi
     rm -rf "$dir"
     echo "cardine-review-pr: self-test green"
 }

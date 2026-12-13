@@ -34,7 +34,7 @@ There is no P4.
 4. One finished spec is one branch and one pull request. A spec becomes several pull requests only when a slice can merge on its own. Commits on the branch are one per slice, not one per file.
 5. The author does not merge. An independent reviewer reads the diff. The host runs `make check`. Both have to agree before the runner merges.
 6. A rejection is written back onto the spec as a short **Review** block (the pull request number, the verdict, and what blocks it) and pushed to the same branch. The full transcript stays in `docs/work/reviews/`, because that folder is what the runner reads and the spec is removed after the merge. The author continues on the same pull request.
-7. A merge deletes the remote branch. The local branch is deleted with `git branch -d` only when git agrees it is merged. A refusal is shown. It is not forced.
+7. A merge deletes the remote branch. The local branch is deleted with `git branch -d` only when this checkout is not on it and git agrees it is merged. A refusal is shown. The checkout is not switched, and the delete is not forced.
 
 ## What is deliberately not automated
 

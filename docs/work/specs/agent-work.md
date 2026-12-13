@@ -1,9 +1,9 @@
 # Spec — agent-work
 
-> **Role:** the work loop for this repo. A proposal: nothing in this file is enforced until a later slice changes `AGENTS.md` and the review runner.
+> **Role:** the work loop for this repo. The rules are in `AGENTS.md`. This file is the design and the status.
 > **Not here:** the token log ([tokenlogger.md](tokenlogger.md)), the turn trace (`tmp/agent-trace.jsonl`).
 
-- **Item:** [BACKLOG.md](../BACKLOG.md) · branch `docs/agent-work` when this is implemented
+- **Item:** [BACKLOG.md](../BACKLOG.md) · branch `docs/agent-work`
 - **Status:** in progress
 - **Type:** docs
 - **Area:** harness
@@ -106,21 +106,22 @@ The public explanation is [docs/how-to/work.md](../../how-to/work.md). The enfor
 1. **Header.** Done. Type, Area, and Priority are on `docs/work/specs/_template.md` and on the kit template a new project copies. Old specs were not retrofitted.
 2. **The rule.** Done. The loop is in `AGENTS.md`. The explanation for a reader outside the repo is [docs/how-to/work.md](../../how-to/work.md).
 3. **Rejection block.** Done in `cardine-review-pr.sh`. On `REJECTED` the runner appends the Review block to each spec in the PR diff and pushes that commit. A second run with the same transcript does not append again.
-4. **Branch cleanup.** Done in the same script. After a merge it prunes, then `git branch -d`. A refusal is printed. `-D` is not used.
+4. **Branch cleanup.** Done in the same script. After a merge it prunes, then `git branch -d` when this checkout is not on that branch and git agrees it is merged. It does not switch the caller's branch. A refusal is printed. `-D` is not used.
 
 ## Acceptance
 
 - [x] A new spec from the template has Type, Area, and Priority, and the backlog row uses the same Area
 - [x] An agent that is about to change behavior and has no spec stops and writes one (`AGENTS.md`)
 - [x] A quick fix still does not grow a spec (`AGENTS.md`)
-- [x] A rejected PR gains a Review block on the spec and no second PR (`append_review_block`, covered by `--self-test`)
-- [x] A merged PR has no remote branch left (`--delete-branch`), and the local branch is gone or the git refusal is visible (`cleanup_merged_branch`)
+- [x] A rejected PR gains a Review block on the spec and no second PR (`append_review_block` and `review_record_rel`, covered by `--self-test`)
+- [x] A merged PR has no remote branch left (`--delete-branch`). The local branch is deleted only when this checkout is not on it and `git branch -d` agrees; otherwise the refusal is printed. The self-test does not delete a branch.
 - [x] `make check` green
 
 ## Changed
 
 - 2026-12-13: opened. Describes the loop and how strict each step is.
 - 2026-12-13: slices 1–4 installed. The public page is `docs/how-to/work.md`.
+- 2026-12-13: PR #25 rejected. The review record must be a `docs/work/reviews/` path. Cleanup no longer switches the caller's branch. The header names this branch.
 
 ## Review
 
