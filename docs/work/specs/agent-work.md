@@ -128,3 +128,21 @@ The public explanation is [docs/how-to/work.md](../../how-to/work.md). The enfor
 - 2026-12-13: the Review block is a marked span, so replacing it does not delete `## Acceptance` or `## Changed`. `git branch -d` runs before `git fetch --prune`, while the upstream ref still exists.
 
 
+
+<!-- cardine-review-start -->
+## Review
+
+- **PR:** #25
+- **Verdict:** REJECTED
+- **Transcript:** docs/work/reviews/2026-12-13T11-19-54Z-pr25.md
+- **Blocking:**
+
+## Findings
+- `packages/lab/cardine-review-pr.sh`: `cleanup_merged_branch` is called in `run_review` after `gh pr merge --delete-branch`, but the function deletes the local branch with `git branch -d` *before* `git fetch --prune`. The comment claims the upstream ref still exists so `-d` treats the branch as merged, but `gh pr merge --delete-branch` already deleted the remote branch; the local upstream ref is stale and `git branch -d` will refuse because the branch is not merged into its (now-gone) upstream. The spec's own "Changed" line says "`git branch -d` runs before `git fetch --prune`, while the upstream ref still exists" — but the remote is gone, so the ref is stale, not valid. Read only.
+- `packages/lab/cardine-review-pr.sh`: `note_rejection_on_pr` runs `git worktree add --detach "$wt" "origin/${branch}"` and then `git -C "$wt" push origin "HEAD:refs/heads/${branch}"`. The worktree is detached, so the push is a non-fast-forward risk if the branch moved between fetch and push; there is no `--force-with-lease` and no check that the fetched `origin/${branch}` is still the head. A concurrent push to the PR branch would be silently rejected or, worse, the commit would land on a stale base. Read only.
+- `packages/lab/cardine-review-pr.sh`: `append_review_block` strips the marked span with `awk` and writes to `"$file.keep"`, then `mv`. If `awk` fails (e.g. disk full, unreadable file), `mv` still runs on a partial/empty `.keep`, truncating the spec. There is no `set -e` guard around the `awk` and no check that `.keep` is non-empty before `mv`. Read only.
+- `packages/lab/cardine-review-pr.sh`: `note_rejection_on_pr` calls `git worktree remove --force "$wt" || true` at the end, but on the early-return paths (`fetch` fails, `worktree add` fails) the `mktemp -d` directory is only removed on the `worktree add` failure path; the `fetch` failure path returns without `rm -rf "$wt"`, leaking a temp dir. Read only.
+- `packages/lab/cardine-review-pr.sh`: `cmd_self_test` writes `$file.keep` via `append_review_block` into `$dir`, but the self-test never asserts that a failed `awk` leaves the original intact, and it does not exercise the `review_record_rel` rejection of an absolute path under `$REPO_ROOT` that is *not* `docs/work/reviews/` (only `/tmp/pr1.md` is tested). The `docs/work/reviews/*-pr*.md` glob also accepts `docs/work/reviews/foo-pr-bar.md` (no digit), which is broader than the stated `<stamp>-pr<n>.md` contract. Read only.
+- `docs/work/specs/agent-work.md`: the "Changed" entry claims "`git branch -d` runs before `git fetch --prune`, while the upstream ref still exists" — this contradicts the actual behavior after `gh pr merge --delete-branch`, which removes the remote branch first. The spec documents a rationale that does not hold. Read only.
+- `docs/work/logs/2026-12-13.md`: the log says "Opening a pull request updates this log" and lists #25 and #26 as done, but the same file is being added *by* PR #25 — the log entry for #25 is written before #25 merges, and the "Next" section says "Re-run the reviewer on #25 and #26", which is a working note, not a landed outcome. The AGENTS.md rule says the log records "what landed"; this records what is open. Read only.
+<!-- cardine-review-end -->
