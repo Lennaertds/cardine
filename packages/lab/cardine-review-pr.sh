@@ -370,7 +370,10 @@ note_rejection_on_pr() {
     fi
     while IFS= read -r spec; do
         [[ -n "$spec" && -f "$wt/$spec" ]] || continue
-        append_review_block "$wt/$spec" "$pr" "$rel" "$findings" || true
+        if ! append_review_block "$wt/$spec" "$pr" "$rel" "$findings"; then
+            say "could not update $spec"
+            continue
+        fi
         if ! git -C "$wt" diff --quiet -- "$spec"; then
             git -C "$wt" add -- "$spec"
             changed=1
@@ -462,8 +465,12 @@ cmd_self_test() {
     printf 'b\n' >"$work/f"
     git -C "$work" commit -qam feature
     git -C "$work" push -q -u origin feature
-    git -C "$bare" update-ref -d refs/heads/feature
     git -C "$work" checkout -q main
+    # Squash, like gh pr merge --squash. feature is not an ancestor of main.
+    git -C "$work" merge --squash feature
+    git -C "$work" commit -qm squash
+    # The branch is gone on the remote. The tracking ref in this clone remains.
+    git -C "$bare" update-ref -d refs/heads/feature
     git -C "$work" branch -d feature >/dev/null \
         || { echo "cardine-review-pr: self-test: branch -d refused while the upstream ref still matched" >&2; exit 1; }
     git -C "$work" show-ref --verify --quiet refs/heads/feature \
