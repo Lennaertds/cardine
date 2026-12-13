@@ -10,6 +10,8 @@
 - **One trace line per turn.** `cardine-slice-check` appends
   `tmp/agent-trace.jsonl` so the next agent can see a red command without
   unpacking the session. Secrets are stripped. The session stays the record.
+  The file is rewritten from its tail via a temp file and rename. Exit 0 is
+  not a fail. A line like `secret: not found` stays readable.
 
 ## [0.8.0] — 2026-12-13
 

@@ -3,7 +3,8 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { appendTrace, failureOf, tailOf } from "./index.js";
+import { existsSync } from "node:fs";
+import { appendTrace, failureOf, remember, tailOf, takeFails } from "./index.js";
 
 function result(text, { isError = false, turn = 1 } = {}) {
   return {
@@ -39,6 +40,39 @@ test("a non-zero exit keeps the command and the stderr tail, without the secret"
   assert.equal(fail.stderr.includes("super-secret"), false);
 });
 
+test("exit 0 is not a fail even when the tool set isError", () => {
+  assert.equal(failureOf(call, result("ok\n[exit code: 0]", { isError: true })), null);
+});
+
+test("a prose line that says secret is kept", () => {
+  const fail = failureOf(call, result("secret: not found\n[exit code: 1]"));
+  assert.match(fail.stderr, /secret: not found/);
+});
+
+test("a later [stderr] line does not drop the earlier output", () => {
+  const tail = tailOf("before\n[stderr]\nkeep this\n[stderr]\nstill here\n[exit code: 1]");
+  assert.match(tail, /before/);
+  assert.match(tail, /keep this/);
+  assert.match(tail, /still here/);
+});
+
+test("a fail from an earlier turn is still in this turn's trace", () => {
+  remember(
+    { id: "sess-turns" },
+    {
+      type: "tool/result",
+      data: {
+        turn: 1,
+        message: { isError: true, content: [{ type: "text", text: "boom" }] },
+      },
+    },
+  );
+  const got = takeFails("sess-turns", 3);
+  assert.equal(got.length, 1);
+  assert.equal(got[0].cmd, "unknown");
+  assert.equal(takeFails("sess-turns", 3).length, 0);
+});
+
 test("an infrastructure error has no exit line", () => {
   const fail = failureOf(null, result("spawn ENOENT", { isError: true }));
   assert.equal(fail.cmd, "unknown");
@@ -63,4 +97,5 @@ test("the trace file keeps the last 200 lines", () => {
   assert.equal(lines.length, 200);
   assert.equal(JSON.parse(lines[0]).turn, 5);
   assert.equal(JSON.parse(lines.at(-1)).turn, 204);
+  assert.equal(existsSync(join(cwd, "tmp/agent-trace.jsonl.tmp")), false);
 });

@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readSync, renameSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 
@@ -7,13 +7,11 @@ const name = "cardine-slice-check";
 const steers = new WeakMap();
 
 const TRACE_KEEP = 200;
+const TRACE_READ_MAX = 256 * 1024;
 const TAIL_LINES = 20;
 const LINE_MAX = 500;
 const CMD_MAX = 200;
 
-// A line that carries a key, a token, or an assignment of one. The trace is
-// for the next agent; the value must not travel with it.
-const SECRET = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|\b(?:sk-|ghp_|github_pat_|AKIA|xox[baprs]-)|bearer\s+\S{8,}|\b(?:api[_-]?key|secret|token|password|passwd)\b\s*[:=]/i;
 const MARKER = /^\[(?:exit code:|killed by signal:|timed out after|stopped:|sandbox:)/;
 
 const calls = new Map();
@@ -38,25 +36,35 @@ function clip(text, max) {
   return flat.length > max ? flat.slice(0, max) : flat;
 }
 
+// A private key or a token blanks the line. An assignment blanks only the
+// value, and only when that value is one long token. "secret: not found"
+// stays readable.
 function redactLine(line) {
   const cut = line.length > LINE_MAX ? line.slice(0, LINE_MAX) : line;
-  return SECRET.test(cut) ? "[redacted]" : cut;
+  if (/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|\b(?:sk-|ghp_|github_pat_|AKIA|xox[baprs]-)|bearer\s+\S{8,}/i.test(cut)) {
+    return "[redacted]";
+  }
+  return cut.replace(
+    /\b((?:api[_-]?key|secret|token|password|passwd)\s*[:=]\s*)(\S{8,})/i,
+    "$1[redacted]",
+  );
 }
 
-// Last lines of a tool or check result. Marker lines (`[exit code: …]`) are
-// the status, not the error text, so they stay out of the tail.
+// Last lines of a tool or check result. A line that is exactly `[stderr]`
+// is the section header the bash tool inserts, not output, so every such
+// line is dropped. Marker lines (`[exit code: …]`) are the status.
 function tailOf(text) {
-  const lines = String(text ?? "").split("\n");
-  const mark = lines.lastIndexOf("[stderr]");
-  const body = mark >= 0 ? lines.slice(mark + 1) : lines;
   const kept = [];
-  for (const line of body) {
-    if (MARKER.test(line)) continue;
+  for (const line of String(text ?? "").split("\n")) {
+    if (line === "[stderr]" || MARKER.test(line)) continue;
     kept.push(redactLine(line));
   }
   return kept.slice(-TAIL_LINES).join("\n").trim();
 }
 
+// No matching tool/call means the plugin did not see the call (it loaded
+// later, or the session was restored). The result does not carry the
+// command, so the trace says so instead of inventing one.
 function commandOf(call) {
   if (!call) return "unknown";
   let args = call.arguments;
@@ -90,7 +98,11 @@ function failureOf(call, result) {
   const code = codes.length ? Number(codes[codes.length - 1][1]) : null;
   const killed = /\[killed by signal:/.test(text);
   const timed = /\[timed out after/.test(text);
-  if (!isError && !killed && !timed && (code === null || code === 0)) return null;
+  // An exit line wins over isError. Exit 0 is not a fail, even if the
+  // tool also set isError. isError with no exit line is an infrastructure
+  // failure and still counts.
+  if (code === 0 && !killed && !timed) return null;
+  if (!isError && !killed && !timed && code === null) return null;
   let reported = code;
   if (reported === null && killed) reported = "signal";
   else if (reported === null && timed) reported = "timeout";
@@ -126,7 +138,8 @@ function takeFails(id, turn) {
   const mine = [];
   const rest = [];
   for (const fail of all) {
-    if (fail.turn === turn) {
+    const n = typeof fail.turn === "number" ? fail.turn : turn;
+    if (typeof turn !== "number" || n <= turn) {
       const { turn: _turn, ...item } = fail;
       mine.push(item);
     } else {
@@ -147,17 +160,37 @@ function forget(session) {
   }
 }
 
+// Only the tail of the file is read, so a trace that grew past the cap
+// is not loaded whole. The write is a temp file plus rename, so a crash
+// does not leave a half line as the record.
+function readLastLines(path) {
+  const fd = openSync(path, "r");
+  try {
+    const size = fstatSync(fd).size;
+    const chunk = Math.min(size, TRACE_READ_MAX);
+    const buf = Buffer.alloc(chunk);
+    readSync(fd, buf, 0, chunk, size - chunk);
+    let text = buf.toString("utf8");
+    if (chunk < size) {
+      const nl = text.indexOf("\n");
+      if (nl >= 0) text = text.slice(nl + 1);
+    }
+    return text.split("\n").filter((line) => line.length > 0);
+  } finally {
+    closeSync(fd);
+  }
+}
+
 function appendTrace(cwd, record) {
   const folder = resolve(cwd, "tmp");
   mkdirSync(folder, { recursive: true });
   const path = resolve(folder, "agent-trace.jsonl");
-  let lines = [];
-  if (existsSync(path)) {
-    lines = readFileSync(path, "utf8").split("\n").filter((line) => line.length > 0);
-  }
+  const lines = existsSync(path) ? readLastLines(path) : [];
   lines.push(JSON.stringify(record));
-  if (lines.length > TRACE_KEEP) lines = lines.slice(-TRACE_KEEP);
-  writeFileSync(path, `${lines.join("\n")}\n`);
+  const kept = lines.length > TRACE_KEEP ? lines.slice(-TRACE_KEEP) : lines;
+  const tmp = `${path}.tmp`;
+  writeFileSync(tmp, `${kept.join("\n")}\n`);
+  renameSync(tmp, path);
 }
 
 function run(cwd) {
@@ -237,4 +270,4 @@ function apply(ctx) {
   });
 }
 
-export { apply, name, tailOf, failureOf, appendTrace };
+export { apply, name, tailOf, failureOf, appendTrace, remember, takeFails };
