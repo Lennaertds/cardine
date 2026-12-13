@@ -33,7 +33,7 @@
 - Do not read, show or commit secrets and `.env`; new variables only in the app's `.env.example`.
 - Do not copy anything from `data/raw/` or `data/runtime/` into code, tests, logs or answers.
 - Do not rewrite `bron/bronnen.md` or the snapshots in `bron/` (only add).
-- Git writes (commit, push, branch cleanup) only after the user's "Do you want me to commit?" permission — see [Git](#git). A rejected permission lasts for the rest of the chat.
+- Git writes (commit, push, branch cleanup) follow [Work](#work) and [Git](#git). A rejected permission lasts for the rest of the chat.
 - No new folder at the root or in `docs/` without asking.
 - Do not delete, move, or rewrite a file the user attached or named. If `make check` is red because of that file, say so and stop. Do not make the check green by removing it.
 - Do not write chain-of-thought, session transcripts, or working notes into the repo, including `docs/work/specs/`.
@@ -41,11 +41,24 @@
 - **`bron/pdfs/` is not in git** (166 MB, see [bron/pdfs/README.md](bron/pdfs/README.md)). Never `git add` that folder.
 - **Dirty files (untracked or unstaged changes) that don't belong to the current work must be cleaned up or committed on their own branch and PR.** Before starting any task, run `git status`. For every untracked file or unstaged change, decide: (a) it belongs to real work → commit it (on its own branch if unrelated to this task); (b) it is a temp/log file → `.gitignore` or delete; (c) it is a review transcript → it belongs in git (see review workflow). Never leave stale dirty files behind — they cause noise in diffs, confuse reviewers, and risk being committed accidentally. The workflow under [Git](#git) handles this: step 2 deletes merged branches, and step 4 stages only task files — but the agent must also check whether existing dirty files predate this task and handle them before editing.
 
+## Work
+
+A question that does not change the repo gets an answer and no spec. A typo, a dead link, or a one-line script fix is the quick fix: no spec. Any other change starts in `docs/work/specs/<slug>.md` before code is edited. The header carries Type (`feat`, `fix`, `docs`, `refactor`, `chore`), Area (`harness`, `packages`, `kit`, `research`, `docs`), and Priority (P0–P3). What those mean: [docs/how-to/work.md](docs/how-to/work.md).
+
+- Same outcome, changed plan: edit the open spec. A different outcome: a new spec, and the old one points at it.
+- Update the spec in the same turn as the plan or the code. Status, and what is left. One line under **Changed** when the goal moves.
+- One spec, one branch, one PR. Several PRs only when a slice can merge on its own. Several commits on the branch are fine: one per slice, not per file.
+- The agent does not merge. The reviewer does. A rejection is a **Review** block on the spec and more commits on the same PR. The full run stays in `docs/work/reviews/`: that file is the transcript, the gate and the decision, and the spec is deleted after the merge. The block on the spec only points at it.
+- Opening a PR updates today's `docs/work/logs/YYYY-MM-DD.md` (create it from `_template.md` if it is missing): what landed, the PR link, and what went wrong. One day, one file.
+
 ## Git
 
-Default: the agent **reads** git (`status`, `log`, `diff`, `fetch`, `branch`) and **pulls**. Everything that writes history needs permission.
+Default: the agent **reads** git (`status`, `log`, `diff`, `fetch`, `branch`) and **pulls**.
 
-**Permission — ask once, at the start of the chat:**
+**Permission:**
+
+- An open spec for work the user already asked for: commit, branch, push, open the PR, and run the reviewer. Do not ask "Do you want me to commit?"
+- Anything else, ask once at the start of the chat:
 
 > Do you want me to commit?
 
@@ -62,7 +75,7 @@ Default: the agent **reads** git (`status`, `log`, `diff`, `fetch`, `branch`) an
 3. Only when no existing branch fits: `git checkout -b <type>/<short-kebab-description>` — type is `feat`, `fix`, `refactor`, `docs` or `chore`.
 4. Stage only the files of the task (`git add <paths>`), never `git add -A` while untracked logs or temp files exist. Never `git add` `bron/pdfs/`, `.env*` or `data/raw/`.
 5. `git commit -m "<type>(<scope>): <imperative summary>"`. Run `make finish` (or `make check`) first; red stays red and is reported, not hidden.
-6. `git push -u origin HEAD`. Open a PR with `gh pr create --base main --title "<type>(<scope>): <title>" --body "## Summary…\n## Verification…"`; if `gh` is missing or unauthenticated, give the PR compare URL and the summary instead.
+6. `git push -u origin HEAD`. Open a PR with `gh pr create --base main --title "<type>(<scope>): <title>" --body "## Summary…\n## Verification…"`. In the same commit, or a follow-up on the same branch before the reviewer runs, update `docs/work/logs/YYYY-MM-DD.md` with that PR. If `gh` is missing or unauthenticated, give the PR compare URL and the summary instead.
 7. Cleanup after a merge: `git checkout main && git pull --ff-only origin main && git branch -d <old-branch>` and `git fetch --prune`. Same merged-branch delete as step 2 for any other local branch already contained in another branch.
 
 **Hard prohibitions — no permission turns these off:**

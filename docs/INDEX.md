@@ -50,6 +50,7 @@
 - [deps-audit.md](how-to/deps-audit.md) — `make deps-audit` and audit tools.
 - [native-ci.md](how-to/native-ci.md) — Soft vs `NATIVE_STRICT` / `check-full` / `native.yml`.
 - [radar.md](how-to/radar.md) — Review the tech radar (`make radar-reminder` / `radar-check`).
+- [work.md](how-to/work.md) — How a change goes from a request to a merged pull request: type, area, priority, spec, review.
 - [zed-dsh.md](how-to/zed-dsh.md) — Zed + DeepSeek Harness + API key on the lab path.
 - [digest.md](how-to/digest.md) — Digest fetch/propose (`digest-check` / `digest-fetch` / `digest-propose`).
 - [sandbox-troubleshoot.md](how-to/sandbox-troubleshoot.md) — Solving bwrap/sandbox problems.

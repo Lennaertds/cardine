@@ -152,7 +152,8 @@ run_review() {
     ended="$(date +%s)"
     printf '%s\n' "$out" >"$events"
     [[ "${VERBOSE:-0}" == 1 ]] && say "$out"
-    ( write_log "$pr" "$dry" "$task" "$out" "$rc" "$((ended - started))" "$events" "$base" )
+    # Not a subshell: write_log sets REVIEW_LOG and REVIEW_LOG_REL for this shell.
+    write_log "$pr" "$dry" "$task" "$out" "$rc" "$((ended - started))" "$events" "$base"
     local status_line
     status_line="$(grep -E '^STATUS: (MERGED|REJECTED|APPROVED)' <<<"$out" | tail -1 || true)"
     say "${status_line:-STATUS: (none)}"
@@ -175,19 +176,33 @@ run_review() {
         printf -- '- **Host gate:** exit %s\n' "$gate_rc"
         printf -- '- **Action:** %s\n' "$line"
     } >>"$log_path"
+    local head_branch body
+    head_branch="$(pr_head "$pr")"
     case "$line" in
         merge\ real\ *)
             gh pr merge "$pr" --squash --delete-branch >/dev/null 2>&1 || merge_rc=$?
             printf -- '- **Merge:** %s\n' "$([[ "$merge_rc" -eq 0 ]] && echo 'done (--squash --delete-branch)' || echo "FAILED, exit $merge_rc")" >>"$log_path"
+            if [[ "$dry" -eq 0 && "$merge_rc" -eq 0 ]]; then
+                cleanup_merged_branch "$head_branch"
+            fi
             ;;
         hold*)
-            # The author reads the PR, not the log: the findings go there.
+            # The author reads the PR, not the log: the findings go there,
+            # and onto the spec when the diff contains one.
             if [[ "${final_status:-none}" == REJECTED ]]; then
-                local body
                 body="$(sed -n '/^## Findings/,/^## Evidence/p' <<<"$out" | sed '${/^## Evidence$/d;}')"
                 [[ -n "$body" ]] || body="$(sed -n '/^## Findings/,/^STATUS:/p' <<<"$out")"
-                gh pr comment "$pr" --body "${body:-Reviewer rejected without a findings block; see docs/work/reviews.}" >/dev/null 2>&1 || true
+                body="${body:-Reviewer rejected without a findings block; see docs/work/reviews.}"
+                gh pr comment "$pr" --body "$body" >/dev/null 2>&1 || true
                 printf -- '- **PR comment:** %s\n' 'posted (findings)' >>"$log_path"
+                # log_path is write_log's review record, not a temp file.
+                if [[ "$dry" -eq 0 ]]; then
+                    if [[ -n "${REVIEW_LOG_REL:-}" ]]; then
+                        note_rejection_on_pr "$pr" "$REVIEW_LOG_REL" "$body"
+                    else
+                        say "no review record path; Review block not written"
+                    fi
+                fi
             fi
             ;;
     esac
@@ -263,8 +278,11 @@ write_log() {
             printf '\n## Event stream (--json)\n\n```jsonl\n%s\n```\n' "$(cat "$events")"
         fi
     } >"$log"
+    # REVIEW_LOG is this file. It is the transcript, the gate and the decision.
+    # REVIEW_LOG_REL is the repo-relative path the spec's Review block stores.
     REVIEW_LOG="$log"
-    say "log: ${log#"$REPO_ROOT"/}" >&2
+    REVIEW_LOG_REL="${log#"$REPO_ROOT"/}"
+    say "log: $REVIEW_LOG_REL" >&2
 }
 
 notify() {
@@ -283,6 +301,215 @@ pr_base() {
     base="$(gh pr view "$pr" --json baseRefName -q .baseRefName 2>/dev/null || true)"
     [[ -n "$base" ]] || die "cannot read the base branch of PR #$pr (gh pr view) — is the PR open?"
     printf '%s\n' "$base"
+}
+
+pr_head() {
+    local pr="$1" head
+    head="$(gh pr view "$pr" --json headRefName -q .headRefName 2>/dev/null || true)"
+    printf '%s\n' "$head"
+}
+
+# The review record is the file write_log writes: docs/work/reviews/<stamp>-pr<n>.md.
+# Accept that path relative to the repo, or absolute under $REPO_ROOT.
+# Anything else is refused, so a temp path never lands in the spec.
+review_record_rel() {
+    local path="$1" rel="$1"
+    if [[ "$path" == "$REPO_ROOT"/* ]]; then
+        rel="${path#"$REPO_ROOT"/}"
+    fi
+    [[ "$rel" == docs/work/reviews/*-pr*.md ]] || return 1
+    printf '%s\n' "$rel"
+}
+
+# One current Review block, between markers. A later rejection replaces
+# that span only, so ## Acceptance or ## Changed after it stays. A
+# "## Review" inside a code fence has no markers and is left alone.
+append_review_block() {
+    local file="$1" pr="$2" transcript="$3" findings="$4"
+    [[ -f "$file" ]] || return 1
+    if ! awk '
+        /<!-- cardine-review-start -->/ { skip = 1; next }
+        /<!-- cardine-review-end -->/ { skip = 0; next }
+        skip != 1 { print }
+    ' "$file" >"$file.keep"; then
+        rm -f "$file.keep"
+        return 1
+    fi
+    [[ -s "$file.keep" ]] || { rm -f "$file.keep"; return 1; }
+    mv "$file.keep" "$file"
+    {
+        printf '\n<!-- cardine-review-start -->\n## Review\n\n'
+        printf -- '- **PR:** #%s\n' "$pr"
+        printf -- '- **Verdict:** REJECTED\n'
+        printf -- '- **Transcript:** %s\n' "$transcript"
+        printf -- '- **Blocking:**\n\n'
+        printf '%s\n' "$findings"
+        printf '<!-- cardine-review-end -->\n'
+    } >>"$file"
+}
+
+# REJECTED: append the Review block to every spec in the PR diff and push
+# that one commit to the PR branch. A worktree, so the caller's checkout
+# is not switched. Goal and Scope are not rewritten.
+note_rejection_on_pr() {
+    local pr="$1" transcript_path="$2" findings="$3"
+    local branch specs wt rel spec changed=0 failed=0
+    branch="$(pr_head "$pr")"
+    [[ -n "$branch" ]] || { say "cannot read the head of PR #$pr; Review block not written"; return 0; }
+    specs="$(gh pr diff "$pr" --name-only 2>/dev/null | grep -E '^docs/work/specs/.+\.md$' | grep -v '_template\.md$' || true)"
+    if [[ -z "$specs" ]]; then
+        say "no spec in PR #$pr; findings stay on the PR comment"
+        return 0
+    fi
+    rel="$(review_record_rel "$transcript_path")" || {
+        say "review record is not docs/work/reviews/<file>-pr<n>.md; Review block not written"
+        return 0
+    }
+    git fetch origin "$branch" || { say "fetch of $branch failed; Review block not written"; return 0; }
+    wt="$(mktemp -d /tmp/cardine-review-wt.XXXXXX)"
+    if ! git worktree add --detach "$wt" "origin/${branch}"; then
+        say "worktree for $branch failed; Review block not written"
+        rm -rf "$wt"
+        return 0
+    fi
+    while IFS= read -r spec; do
+        [[ -n "$spec" ]] || continue
+        if [[ ! -f "$wt/$spec" ]]; then
+            say "spec not in the worktree: $spec"
+            failed=1
+            continue
+        fi
+        if ! append_review_block "$wt/$spec" "$pr" "$rel" "$findings"; then
+            say "could not update $spec; Review block not pushed"
+            failed=1
+            continue
+        fi
+        if ! git -C "$wt" diff --quiet -- "$spec"; then
+            git -C "$wt" add -- "$spec"
+            changed=1
+        fi
+    done <<<"$specs"
+    if [[ "$failed" -eq 1 ]]; then
+        say "Review block not pushed: a spec could not be updated"
+    elif [[ "$changed" -eq 1 ]]; then
+        if git -C "$wt" commit -m "docs(spec): record the rejection of PR #${pr}"; then
+            # Fast-forward only. If the branch moved after the fetch, replay
+            # this one commit onto the new tip and push once more. No force.
+            if ! git -C "$wt" push origin "HEAD:refs/heads/${branch}"; then
+                local tip
+                tip="$(git -C "$wt" rev-parse HEAD)"
+                say "push of the Review block for PR #$pr was not a fast-forward; fetching once more"
+                if git fetch origin "$branch" \
+                    && git -C "$wt" reset --hard "origin/${branch}" \
+                    && git -C "$wt" cherry-pick "$tip" \
+                    && git -C "$wt" push origin "HEAD:refs/heads/${branch}"; then
+                    say "Review block pushed after the branch moved"
+                else
+                    git -C "$wt" cherry-pick --abort >/dev/null 2>&1 || true
+                    say "Review block not pushed for PR #$pr"
+                    failed=1
+                fi
+            fi
+        else
+            say "commit of the Review block for PR #$pr failed"
+            failed=1
+        fi
+    fi
+    git worktree remove --force "$wt" || true
+}
+
+# After a merge the remote branch is already deleted (--delete-branch).
+# Delete the local branch while its upstream ref still exists: git then
+# treats a fully pushed branch as merged. Prune after that. Never switch
+# the caller's branch, and never use -D.
+cleanup_merged_branch() {
+    local branch="$1" cur
+    [[ -n "$branch" ]] || return 0
+    cur="$(git rev-parse --abbrev-ref HEAD)"
+    if [[ "$cur" == "$branch" ]]; then
+        say "local branch $branch not deleted: this checkout is on it. Not switching branches. Not using -D."
+    elif git show-ref --verify --quiet "refs/heads/${branch}"; then
+        if git branch -d "$branch"; then
+            say "deleted local branch $branch"
+        else
+            say "local branch $branch not deleted: git branch -d refused. Not using -D."
+        fi
+    fi
+    git fetch --prune origin || say "fetch --prune failed"
+}
+
+cmd_self_test() {
+    local dir file rel n
+    dir="$(mktemp -d)"
+    file="$dir/spec.md"
+    printf '# Spec\n\n## Goal\n\nkeep\n\n```markdown\n## Review\n\nexample\n```\n\n<!-- cardine-review-start -->\n## Review\n\nold\n<!-- cardine-review-end -->\n\n## Acceptance\n\n- [ ] item\n' >"$file"
+    append_review_block "$file" 9 "docs/work/reviews/x.md" $'1. packages/lab/x: broken\n'
+    grep -q '## Goal' "$file" || { echo "cardine-review-pr: self-test rewrote the spec" >&2; exit 1; }
+    grep -q '## Acceptance' "$file" || { echo "cardine-review-pr: self-test dropped Acceptance" >&2; exit 1; }
+    grep -q 'example' "$file" || { echo "cardine-review-pr: self-test ate the fenced example" >&2; exit 1; }
+    grep -q 'keep' "$file" || { echo "cardine-review-pr: self-test dropped the goal" >&2; exit 1; }
+    grep -q -- '- \*\*PR:\*\* #9' "$file" || { echo "cardine-review-pr: self-test wrote no PR line" >&2; exit 1; }
+    grep -q 'docs/work/reviews/x.md' "$file" || { echo "cardine-review-pr: self-test wrote no transcript" >&2; exit 1; }
+    append_review_block "$file" 9 "docs/work/reviews/y.md" "again"
+    n="$(awk 'BEGIN { fence = 0; n = 0 } /^```/ { fence = !fence } fence == 0 && /^## Review$/ { n++ } END { print n }' "$file")"
+    [[ "$n" -eq 1 ]] || { echo "cardine-review-pr: self-test left $n Review blocks outside fences" >&2; exit 1; }
+    grep -q 'example' "$file" || { echo "cardine-review-pr: self-test ate the fenced example on replace" >&2; exit 1; }
+    grep -q '## Acceptance' "$file" || { echo "cardine-review-pr: self-test dropped Acceptance on replace" >&2; exit 1; }
+    grep -q 'docs/work/reviews/y.md' "$file" || { echo "cardine-review-pr: self-test did not replace the Review block" >&2; exit 1; }
+    grep -q 'docs/work/reviews/x.md' "$file" && { echo "cardine-review-pr: self-test kept the old Review block" >&2; exit 1; }
+    rel="$(review_record_rel "$REPO_ROOT/docs/work/reviews/2026-12-13T00-00-00Z-pr1.md")" \
+        || { echo "cardine-review-pr: self-test rejected a review record" >&2; exit 1; }
+    [[ "$rel" == "docs/work/reviews/2026-12-13T00-00-00Z-pr1.md" ]] \
+        || { echo "cardine-review-pr: self-test kept a bad relative path: $rel" >&2; exit 1; }
+    rel="$(review_record_rel "docs/work/reviews/2026-12-13T00-00-00Z-pr1.md")" \
+        || { echo "cardine-review-pr: self-test rejected a relative review record" >&2; exit 1; }
+    [[ "$rel" == "docs/work/reviews/2026-12-13T00-00-00Z-pr1.md" ]] \
+        || { echo "cardine-review-pr: self-test rewrote a relative path: $rel" >&2; exit 1; }
+    if review_record_rel "/tmp/pr1.md"; then
+        echo "cardine-review-pr: self-test accepted a path outside the repo" >&2
+        exit 1
+    fi
+    # gh pr merge --delete-branch removes the branch on GitHub. The
+    # remote-tracking ref in this clone still points at the same commit
+    # until prune. git branch -d accepts that as merged, even when the
+    # commit is not an ancestor of main (a squash).
+    local root bare work
+    root="$(mktemp -d)"
+    bare="$root/bare.git"
+    work="$root/work"
+    git init -q --bare "$bare"
+    git init -q "$work"
+    git -C "$work" config user.email 'self-test@cardine.local'
+    git -C "$work" config user.name 'self-test'
+    git -C "$work" config commit.gpgsign false
+    git -C "$work" remote add origin "$bare"
+    printf 'a\n' >"$work/f"
+    git -C "$work" add f
+    git -C "$work" commit -qm init
+    git -C "$work" branch -M main
+    git -C "$work" push -q origin main
+    git -C "$work" checkout -q -b feature
+    printf 'b\n' >"$work/f"
+    git -C "$work" commit -qam feature
+    git -C "$work" push -q -u origin feature
+    git -C "$work" checkout -q main
+    # Squash, like gh pr merge --squash. feature is not an ancestor of main.
+    git -C "$work" merge --squash feature
+    git -C "$work" commit -qm squash
+    # The branch is gone on the remote. The tracking ref in this clone remains.
+    git -C "$bare" update-ref -d refs/heads/feature
+    # After the squash, feature is not an ancestor of main. -d still
+    # succeeds because the tracking ref names the same commit.
+    if git -C "$work" merge-base --is-ancestor feature main; then
+        echo "cardine-review-pr: self-test: feature is an ancestor of main; this is not a squash" >&2
+        exit 1
+    fi
+    git -C "$work" branch -d feature >/dev/null \
+        || { echo "cardine-review-pr: self-test: branch -d refused while the upstream ref still matched" >&2; exit 1; }
+    git -C "$work" show-ref --verify --quiet refs/heads/feature \
+        && { echo "cardine-review-pr: self-test: feature branch still exists" >&2; exit 1; }
+    rm -rf "$root" "$dir"
+    echo "cardine-review-pr: self-test green"
 }
 
 # One task text for both ways to run: the direct `dsh` call here, and the
@@ -527,7 +754,8 @@ except Exception as e:
     # REJECTED + gate exit 0 makes review-decision.sh print
     # "hold real reviewer rejected". That matches hold* and returns 1.
     # A line that matches nothing returns 2, never a silent 0.
-    local merge_rc=0
+    local merge_rc=0 head_branch body
+    head_branch="$(pr_head "$pr")"
     case "$line" in
         merge\ real\ *)
             if [[ "$dry" -eq 0 ]]; then
@@ -535,6 +763,7 @@ except Exception as e:
                 gh pr merge "$pr" --squash --delete-branch >/dev/null 2>&1 || merge_rc=$?
                 if [[ "$merge_rc" -eq 0 ]]; then
                     say "merged: PR #$pr (--squash --delete-branch)"
+                    cleanup_merged_branch "$head_branch"
                     return 0
                 fi
                 say "merge FAILED, exit $merge_rc"
@@ -545,12 +774,18 @@ except Exception as e:
             ;;
         hold*)
             if [[ "${final_status:-none}" == REJECTED ]]; then
-                local body
                 body="$(sed -n '/^## Findings/,/^## Evidence/p' "$transcript" | sed '${/^## Evidence$/d;}')"
                 [[ -n "$body" ]] || body="$(sed -n '/^## Findings/,/^STATUS:/p' "$transcript")"
+                body="${body:-Reviewer rejected without a findings block; see docs/work/reviews.}"
                 if [[ "$dry" -eq 0 ]]; then
-                    gh pr comment "$pr" --body "${body:-Reviewer rejected without a findings block; see docs/work/reviews.}" >/dev/null 2>&1 || true
+                    gh pr comment "$pr" --body "$body" >/dev/null 2>&1 || true
                     say "PR comment posted"
+                    # log_path is write_log's review record, not a temp file.
+                    if [[ -n "${REVIEW_LOG_REL:-}" ]]; then
+                        note_rejection_on_pr "$pr" "$REVIEW_LOG_REL" "$body"
+                    else
+                        say "no review record path; Review block not written"
+                    fi
                 else
                     say "REJECTED — dry run, not commenting"
                 fi
