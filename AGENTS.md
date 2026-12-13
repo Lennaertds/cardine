@@ -42,13 +42,13 @@
 
 ## Git
 
-Default: the agent **reads** git (`status`, `log`, `diff`, `fetch`) and **pulls**. Everything that writes history needs permission.
+Default: the agent **reads** git (`status`, `log`, `diff`, `fetch`, `branch`) and **pulls**. Everything that writes history needs permission.
 
 **Permission — ask once, at the start of the chat:**
 
 > Do you want me to commit?
 
-- **Yes** → for the rest of that chat: commit, branch, push and clean up your own merged branches per the workflow below. No second ask per commit.
+- **Yes** → for the rest of that chat: commit, branch, push, and delete local branches already merged into another branch, per the workflow below. No second ask per commit.
 - **No / no answer yet** → pull only. Do not commit, push or create branches; report the diff and the intended commit message instead.
 - A rejection holds for the rest of the chat. Do not ask again, and do not look for a way around it.
 - The permission never widens past this repo (`origin` = `git@github.com:Lennaertds/cardine.git`). Another repository = another ask.
@@ -57,11 +57,12 @@ Default: the agent **reads** git (`status`, `log`, `diff`, `fetch`) and **pulls*
 **Workflow (only with permission — before editing any file):**
 
 1. `git status && git fetch origin && git checkout main && git pull --ff-only origin main`
-2. `git checkout -b <type>/<short-kebab-description>` — type is `feat`, `fix`, `refactor`, `docs` or `chore`.
-3. Stage only the files of the task (`git add <paths>`), never `git add -A` while untracked logs or temp files exist. Never `git add` `bron/pdfs/`, `.env*` or `data/raw/`.
-4. `git commit -m "<type>(<scope>): <imperative summary>"`. Run `make finish` (or `make check`) first; red stays red and is reported, not hidden.
-5. `git push -u origin HEAD`. Open a PR with `gh pr create --base main --title "<type>(<scope>): <title>" --body "## Summary…\n## Verification…"`; if `gh` is missing or unauthenticated, give the PR compare URL and the summary instead.
-6. Cleanup after a merge: `git checkout main && git pull --ff-only origin main && git branch -d <old-branch>` and `git fetch --prune`.
+2. Look before a new branch. `git branch -vv` and `git branch -a`. If a branch already holds this work, check it out and continue there. Then delete local branches already merged into another branch. Skip `main`, `master`, and the branch you will continue on. A branch counts as merged when `git merge-base --is-ancestor <branch> <other>` is true for `main`, `master`, or another local branch that has commits this one does not (`git rev-list --count <branch>..<other>` greater than 0). Its own upstream does not count. `git branch -d <branch>`, then `git fetch --prune`.
+3. Only when no existing branch fits: `git checkout -b <type>/<short-kebab-description>` — type is `feat`, `fix`, `refactor`, `docs` or `chore`.
+4. Stage only the files of the task (`git add <paths>`), never `git add -A` while untracked logs or temp files exist. Never `git add` `bron/pdfs/`, `.env*` or `data/raw/`.
+5. `git commit -m "<type>(<scope>): <imperative summary>"`. Run `make finish` (or `make check`) first; red stays red and is reported, not hidden.
+6. `git push -u origin HEAD`. Open a PR with `gh pr create --base main --title "<type>(<scope>): <title>" --body "## Summary…\n## Verification…"`; if `gh` is missing or unauthenticated, give the PR compare URL and the summary instead.
+7. Cleanup after a merge: `git checkout main && git pull --ff-only origin main && git branch -d <old-branch>` and `git fetch --prune`. Same merged-branch delete as step 2 for any other local branch already contained in another branch.
 
 **Hard prohibitions — no permission turns these off:**
 
@@ -86,7 +87,7 @@ Two paths, same protocol (`tmp/review/pr<n>.request` → `pr<n>.transcript` → 
 3. The gate (`cardine-review-gate.sh --mode auto`) validates the transcript structure and runs `make check` on the host.
 4. `review-decision.sh` decides: `APPROVED` + host gate green + not `--dry-run` → the runner merges (`gh pr merge --squash --delete-branch`); `REJECTED` → the runner posts the findings as a PR comment.
 5. Read the exit code (0 merged, 3 approved-but-held, 1 rejected, 2 failed). On `REJECTED`: fix, push, re-run. **Max 2 rounds**, then ask the user.
-6. Cleanup: `git checkout main && git pull --ff-only origin main && git branch -d <old-branch> && git fetch --prune`.
+6. Cleanup: `git checkout main && git pull --ff-only origin main && git branch -d <old-branch> && git fetch --prune`. Also delete any other local branch already merged into another branch, as in workflow step 2.
 
 ### Manual path — `cardine-review-pr.sh start <n>`
 
