@@ -317,15 +317,19 @@ review_record_rel() {
     printf '%s\n' "$rel"
 }
 
-# One current Review block. A later rejection replaces the previous one.
-# Everything above the first "## Review" heading stays, including Goal.
+# One current Review block, outside any code fence. A heading inside a
+# fence is an example in the spec, not the block. A later rejection
+# replaces the previous block. Everything above it stays.
 append_review_block() {
-    local file="$1" pr="$2" transcript="$3" findings="$4" kept
+    local file="$1" pr="$2" transcript="$3" findings="$4"
     [[ -f "$file" ]] || return 1
-    if grep -q '^## Review$' "$file"; then
-        kept="$(sed '/^## Review$/,$d' "$file")"
-        printf '%s\n' "$kept" >"$file"
-    fi
+    awk '
+        BEGIN { fence = 0 }
+        /^```/ { fence = !fence }
+        fence == 0 && /^## Review$/ { exit }
+        { print }
+    ' "$file" >"$file.keep"
+    mv "$file.keep" "$file"
     {
         printf '\n## Review\n\n'
         printf -- '- **PR:** #%s\n' "$pr"
@@ -402,17 +406,21 @@ cleanup_merged_branch() {
 }
 
 cmd_self_test() {
-    local dir file before after rel
+    local dir file rel n
     dir="$(mktemp -d)"
     file="$dir/spec.md"
-    printf '# Spec\n\n## Goal\n\nkeep\n' >"$file"
+    printf '# Spec\n\n## Goal\n\nkeep\n\n```markdown\n## Review\n\nexample\n```\n\n## Slices\n\n1. stay\n' >"$file"
     append_review_block "$file" 9 "docs/work/reviews/x.md" $'1. packages/lab/x: broken\n'
     grep -q '## Goal' "$file" || { echo "cardine-review-pr: self-test rewrote the spec" >&2; exit 1; }
+    grep -q '## Slices' "$file" || { echo "cardine-review-pr: self-test dropped the slices" >&2; exit 1; }
+    grep -q 'example' "$file" || { echo "cardine-review-pr: self-test ate the fenced example" >&2; exit 1; }
     grep -q 'keep' "$file" || { echo "cardine-review-pr: self-test dropped the goal" >&2; exit 1; }
     grep -q -- '- \*\*PR:\*\* #9' "$file" || { echo "cardine-review-pr: self-test wrote no PR line" >&2; exit 1; }
     grep -q 'docs/work/reviews/x.md' "$file" || { echo "cardine-review-pr: self-test wrote no transcript" >&2; exit 1; }
     append_review_block "$file" 9 "docs/work/reviews/y.md" "again"
-    [[ "$(grep -c '^## Review$' "$file")" -eq 1 ]] || { echo "cardine-review-pr: self-test left more than one Review block" >&2; exit 1; }
+    n="$(awk 'BEGIN { fence = 0; n = 0 } /^```/ { fence = !fence } fence == 0 && /^## Review$/ { n++ } END { print n }' "$file")"
+    [[ "$n" -eq 1 ]] || { echo "cardine-review-pr: self-test left $n Review blocks outside fences" >&2; exit 1; }
+    grep -q 'example' "$file" || { echo "cardine-review-pr: self-test ate the fenced example on replace" >&2; exit 1; }
     grep -q 'docs/work/reviews/y.md' "$file" || { echo "cardine-review-pr: self-test did not replace the Review block" >&2; exit 1; }
     grep -q 'docs/work/reviews/x.md' "$file" && { echo "cardine-review-pr: self-test kept the old Review block" >&2; exit 1; }
     rel="$(review_record_rel "$REPO_ROOT/docs/work/reviews/2026-12-13T00-00-00Z-pr1.md")" \
