@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 
@@ -153,36 +153,21 @@ function forget(session) {
 // Walk back from the end until there are TRACE_KEEP complete JSON lines.
 // A chunk that starts mid-line is not kept: only a line that parses is
 // written back, so a cut never becomes a record.
+// The trace is rewritten to TRACE_KEEP lines on every append, so the file
+// is read whole. A line that does not parse is left out.
 function readLastLines(path) {
-  const fd = openSync(path, "r");
-  try {
-    let offset = fstatSync(fd).size;
-    let pending = "";
-    const newestFirst = [];
-    while (offset > 0 && newestFirst.length < TRACE_KEEP) {
-      const chunk = Math.min(64 * 1024, offset);
-      offset -= chunk;
-      const buf = Buffer.alloc(chunk);
-      readSync(fd, buf, 0, chunk, offset);
-      // pending is the unfinished line at the start of the newer chunk.
-      // The older chunk ends that line, so the fragment is appended here.
-      const parts = `${buf.toString("utf8")}${pending}`.split("\n");
-      pending = offset > 0 ? (parts.shift() ?? "") : "";
-      for (let i = parts.length - 1; i >= 0 && newestFirst.length < TRACE_KEEP; i -= 1) {
-        const line = parts[i];
-        if (!line) continue;
-        try {
-          JSON.parse(line);
-        } catch {
-          continue;
-        }
-        newestFirst.push(line);
-      }
+  const text = readFileSync(path, "utf8");
+  const kept = [];
+  for (const line of text.split("\n")) {
+    if (!line) continue;
+    try {
+      JSON.parse(line);
+    } catch {
+      continue;
     }
-    return newestFirst.reverse();
-  } finally {
-    closeSync(fd);
+    kept.push(line);
   }
+  return kept.length > TRACE_KEEP ? kept.slice(-TRACE_KEEP) : kept;
 }
 
 function appendTrace(cwd, record) {
