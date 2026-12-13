@@ -109,8 +109,13 @@ unset DSH_PERMISSION_MODE CARDINE_BWRAP_ALLOW_SECRETS
 
 # Wide mode opened all of $HOME. It is gone (ADR 0021). A leftover Zed
 # "(full)" entry still exports the flag; refuse it instead of ignoring it.
+# Status lines use the prefix "cardine-cage:", never "bwrap: ". dsh treats
+# any stderr line containing "bwrap: " as a dead runner when the command
+# exits non-zero, and then discards the command's own output. A red git or
+# make would show up as "no sandbox backend is usable". Real bubblewrap
+# errors still start with "bwrap:" and still count.
 if [[ -n "${CARDINE_BWRAP_WIDE:-}" && "${CARDINE_BWRAP_WIDE}" != 0 ]]; then
-  echo "cardine-bwrap: CARDINE_BWRAP_WIDE is removed. Unset it. The profiles are cardine and cardine-reviewer." >&2
+  echo "cardine-cage: CARDINE_BWRAP_WIDE is removed. Unset it. The profiles are cardine and cardine-reviewer." >&2
   exit 1
 fi
 
@@ -258,8 +263,8 @@ if [[ -S "$DOCKER_SOCK" && -w "$DOCKER_SOCK" ]]; then
   add_dirs "/var/run"
   args+=(--ro-bind "$DOCKER_SOCK" "$DOCKER_SOCK")
 else
-  echo "cardine-bwrap: docker.sock bestaat/draait niet op de host ($DOCKER_SOCK)." >&2
-  echo "cardine-bwrap: start Docker op de host en probeer opnieuw, bv." >&2
+  echo "cardine-cage: docker.sock bestaat/draait niet op de host ($DOCKER_SOCK)." >&2
+  echo "cardine-cage: start Docker op de host en probeer opnieuw, bv." >&2
   echo "            sudo systemctl enable --now docker   # eenmalig, start bij boot" >&2
   echo "            sudo usermod -aG docker \"$USER\"   # rechten op de socket" >&2
 fi
@@ -363,7 +368,7 @@ fi
 if [[ -n "$ssh_sock" ]]; then
   ro_binds+=("$ssh_sock" "$ssh_sock")
   args+=(--setenv SSH_AUTH_SOCK "$ssh_sock")
-  echo "cardine-bwrap: ssh-agent ${ssh_sock}" >&2
+  echo "cardine-cage: ssh-agent ${ssh_sock}" >&2
 else
   args+=(--unsetenv SSH_AUTH_SOCK)
 fi
@@ -373,7 +378,7 @@ fi
 # fixed ro surface (.dsh, .config, .jarvis) and two rw home dirs (.local, go).
 if [[ -n "${CARDINE_BWRAP_PROFILE:-}" ]]; then
   if [[ "${CARDINE_BWRAP_PROFILE}" != "cardine" ]]; then
-    echo "cardine-bwrap: unknown CARDINE_BWRAP_PROFILE '${CARDINE_BWRAP_PROFILE}' (expected: cardine)" >&2
+    echo "cardine-cage: unknown CARDINE_BWRAP_PROFILE '${CARDINE_BWRAP_PROFILE}' (expected: cardine)" >&2
     exit 1
   fi
   # rw home dirs — applied with the rw binds, before the ro block.

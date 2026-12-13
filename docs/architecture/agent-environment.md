@@ -84,8 +84,10 @@ Consequences you will hit within an hour:
 
 - **`git commit` fails without the ssh-agent.** The key is
   passphrase-protected and cannot be decrypted in the cage. The
-  `cardine-bwrap: ssh-agent …` line on stderr is **not an error** — it names the
-  socket that was forwarded.
+  `cardine-cage: ssh-agent …` line on stderr is **not an error** — it names the
+  socket that was forwarded. The prefix is not `bwrap:`: dsh treats that
+  substring as a dead runner and replaces the command's own error with
+  "no sandbox backend is usable".
 - **`gh` is logged in, `gh auth login` is not possible** from the cage.
 - **You cannot edit `~/.dsh/`** (read-only). Profile changes are a user action.
 
@@ -134,6 +136,17 @@ is running. The review flow is in [reviewer.md](reviewer.md).
 | **cage knob** | env for the cage: `CARDINE_BWRAP_PROFILE=cardine`, `CARDINE_BWRAP_READONLY=1`. `CARDINE_BWRAP_WIDE` is refused |
 | **sibling vs child** | sibling = started by Zed, has the key; child = started by you, keyless |
 | **host gate** | the runner's own `make check`, independent of what the reviewer claims |
+
+## Debugging the previous agent
+
+The full trail is the dsh session under `~/.dsh/sessions/`. `read` and `grep`
+cannot see that directory. After each turn, `cardine-slice-check` appends one
+JSON line to `tmp/agent-trace.jsonl` in the session's working directory: the time, the
+session id, the `make check` result, and every tool call that did not exit 0
+(the command and a stderr tail, with secrets removed). Read that file first.
+Open the session from `bash` (`zstdcat`) only when the tail is not enough. Do
+not copy a secret from the tail into an answer. The session stays the record;
+the line is only an index.
 
 ## Where to go next
 

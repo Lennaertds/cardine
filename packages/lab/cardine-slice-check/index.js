@@ -1,14 +1,23 @@
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
-import { resolve, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 
 const name = "cardine-slice-check";
 const steers = new WeakMap();
 
-// The cardine repo is ../../.. relative to this file (packages/lab/cardine-slice-check/index.js → cardine/)
-const CARDINE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+const TRACE_KEEP = 200;
+const TAIL_LINES = 20;
+const LINE_MAX = 500;
+const CMD_MAX = 200;
+
+// A line that carries a key, a token, or an assignment of one. The trace is
+// for the next agent; the value must not travel with it.
+const SECRET = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|\b(?:sk-|ghp_|github_pat_|AKIA|xox[baprs]-)|bearer\s+\S{8,}|\b(?:api[_-]?key|secret|token|password|passwd)\b\s*[:=]/i;
+const MARKER = /^\[(?:exit code:|killed by signal:|timed out after|stopped:|sandbox:)/;
+
+const calls = new Map();
+const fails = new Map();
 
 function findMakefile(dir) {
   while (dir !== "/") {
@@ -20,8 +29,139 @@ function findMakefile(dir) {
   return null;
 }
 
+function sessionId(session) {
+  return session?.id ?? session?.header?.id ?? null;
+}
+
+function clip(text, max) {
+  const flat = String(text).replace(/\s+/g, " ").trim();
+  return flat.length > max ? flat.slice(0, max) : flat;
+}
+
+function redactLine(line) {
+  const cut = line.length > LINE_MAX ? line.slice(0, LINE_MAX) : line;
+  return SECRET.test(cut) ? "[redacted]" : cut;
+}
+
+// Last lines of a tool or check result. Marker lines (`[exit code: …]`) are
+// the status, not the error text, so they stay out of the tail.
+function tailOf(text) {
+  const lines = String(text ?? "").split("\n");
+  const mark = lines.lastIndexOf("[stderr]");
+  const body = mark >= 0 ? lines.slice(mark + 1) : lines;
+  const kept = [];
+  for (const line of body) {
+    if (MARKER.test(line)) continue;
+    kept.push(redactLine(line));
+  }
+  return kept.slice(-TAIL_LINES).join("\n").trim();
+}
+
+function commandOf(call) {
+  if (!call) return "unknown";
+  let args = call.arguments;
+  if (typeof args === "string") {
+    try {
+      args = JSON.parse(args);
+    } catch {
+      args = null;
+    }
+  }
+  const cmd = args && typeof args.command === "string" ? args.command : (call.name || "tool");
+  return clip(redactLine(cmd.replace(/\n/g, " ")), CMD_MAX);
+}
+
+function resultText(data) {
+  const content = data?.message?.content;
+  if (!Array.isArray(content)) return "";
+  return content.filter((block) => block && block.type === "text" && typeof block.text === "string")
+    .map((block) => block.text)
+    .join("\n");
+}
+
+// A tool result the next agent would need. Exit 0 is not a fail. Bash reports
+// a non-zero exit in the text (`[exit code: N]`); infrastructure failures set
+// isError and have no exit line.
+function failureOf(call, result) {
+  const data = result?.data ?? {};
+  const text = resultText(data);
+  const isError = data.message?.isError === true;
+  const codes = [...text.matchAll(/\[exit code: (-?\d+)\]/g)];
+  const code = codes.length ? Number(codes[codes.length - 1][1]) : null;
+  const killed = /\[killed by signal:/.test(text);
+  const timed = /\[timed out after/.test(text);
+  if (!isError && !killed && !timed && (code === null || code === 0)) return null;
+  let reported = code;
+  if (reported === null && killed) reported = "signal";
+  else if (reported === null && timed) reported = "timeout";
+  else if (reported === null) reported = "error";
+  return {
+    cmd: commandOf(call),
+    code: reported,
+    stderr: tailOf(text),
+  };
+}
+
+function remember(session, event) {
+  const id = sessionId(session);
+  if (!id || !event?.data) return;
+  if (event.type === "tool/call" && event.data.callId) {
+    calls.set(`${id}\0${event.data.callId}`, event.data);
+    return;
+  }
+  if (event.type !== "tool/result") return;
+  const callId = event.data.message?.toolCallId;
+  const call = callId ? calls.get(`${id}\0${callId}`) : undefined;
+  if (callId) calls.delete(`${id}\0${callId}`);
+  const fail = failureOf(call, event);
+  if (!fail) return;
+  const list = fails.get(id) ?? [];
+  list.push({ turn: event.data.turn, ...fail });
+  fails.set(id, list);
+}
+
+function takeFails(id, turn) {
+  if (!id) return [];
+  const all = fails.get(id) ?? [];
+  const mine = [];
+  const rest = [];
+  for (const fail of all) {
+    if (fail.turn === turn) {
+      const { turn: _turn, ...item } = fail;
+      mine.push(item);
+    } else {
+      rest.push(fail);
+    }
+  }
+  if (rest.length) fails.set(id, rest);
+  else fails.delete(id);
+  return mine;
+}
+
+function forget(session) {
+  const id = sessionId(session);
+  if (!id) return;
+  fails.delete(id);
+  for (const key of calls.keys()) {
+    if (key.startsWith(`${id}\0`)) calls.delete(key);
+  }
+}
+
+function appendTrace(cwd, record) {
+  const folder = resolve(cwd, "tmp");
+  mkdirSync(folder, { recursive: true });
+  const path = resolve(folder, "agent-trace.jsonl");
+  let lines = [];
+  if (existsSync(path)) {
+    lines = readFileSync(path, "utf8").split("\n").filter((line) => line.length > 0);
+  }
+  lines.push(JSON.stringify(record));
+  if (lines.length > TRACE_KEEP) lines = lines.slice(-TRACE_KEEP);
+  writeFileSync(path, `${lines.join("\n")}\n`);
+}
+
 function run(cwd) {
-  return new Promise((resolve) => {
+  return new Promise((resolvePromise) => {
     const child = spawn("make", ["check"], {
       cwd,
       env: { ...process.env, PATH: process.env.PATH },
@@ -31,40 +171,65 @@ function run(cwd) {
       stderr += chunk.toString();
       if (stderr.length > 4000) stderr = stderr.slice(-4000);
     });
-    child.on("error", (error) => resolve({ code: 127, stderr: error.message }));
-    child.on("close", (code) => resolve({ code: code ?? 1, stderr }));
+    child.on("error", (error) => resolvePromise({ code: 127, stderr: error.message }));
+    child.on("close", (code) => resolvePromise({ code: code ?? 1, stderr }));
   });
 }
 
 function apply(ctx) {
-  ctx.on("agent/turn-stopping", async ({ agent }) => {
+  ctx.on("session/event", (session, event) => {
+    remember(session, event);
+  });
+  ctx.on("session/disposed", (session) => {
+    forget(session);
+  });
+  ctx.on("agent/turn-stopping", async ({ agent, turn }) => {
+    const cwd = agent.session?.header?.cwd;
+    if (typeof cwd !== "string" || cwd.length === 0) return;
+    const id = sessionId(agent.session);
+    let check;
     try {
       // The gate follows the session: run `make check` in the nearest
       // directory that has a Makefile. A profile shared by several repos used
       // to fall back to CARDINE_ROOT here, which ran this repo's check on
       // another repo's files (both green and red were then meaningless).
       // No Makefile anywhere above the session cwd = nothing to gate: skip.
-      const cwd = agent.session?.header?.cwd;
-      if (typeof cwd !== "string" || cwd.length === 0) return;
-
       const mkDir = findMakefile(cwd);
-      if (!mkDir) return;
-
-      const result = await run(mkDir);
-      if (result.code === 0) return;
-
-      const count = steers.get(agent) ?? 0;
-      if (count >= 2) return;
-      steers.set(agent, count + 1);
-      const tail = result.stderr.trim().split("\n").slice(-20).join("\n");
-      agent.steer({
-        role: "user",
-        id: randomUUID(),
-        content: [{
-          type: "text",
-          text: `make check is red (code ${result.code}). The slice does not close. Fix it, or roll the slice back.\n${tail}`,
-        }],
-        source: { kind: "user" },
+      if (mkDir) {
+        const started = Date.now();
+        const result = await run(mkDir);
+        check = {
+          code: result.code,
+          ms: Date.now() - started,
+          stderr: tailOf(result.stderr),
+        };
+        if (result.code !== 0) {
+          const count = steers.get(agent) ?? 0;
+          if (count < 2) {
+            steers.set(agent, count + 1);
+            agent.steer({
+              role: "user",
+              id: randomUUID(),
+              content: [{
+                type: "text",
+                text: `make check is red (code ${result.code}). The slice does not close. Fix it, or roll the slice back.\n${check.stderr}`,
+              }],
+              source: { kind: "user" },
+            });
+          }
+        }
+      }
+    } catch (error) {
+      console.error(`cardine-slice-check: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    try {
+      appendTrace(cwd, {
+        t: new Date().toISOString(),
+        session: id,
+        turn,
+        cwd,
+        ...(check ? { check } : {}),
+        fails: takeFails(id, turn),
       });
     } catch (error) {
       console.error(`cardine-slice-check: ${error instanceof Error ? error.message : String(error)}`);
@@ -72,4 +237,4 @@ function apply(ctx) {
   });
 }
 
-export { apply, name };
+export { apply, name, tailOf, failureOf, appendTrace };

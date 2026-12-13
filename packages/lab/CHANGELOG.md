@@ -1,5 +1,16 @@
 # Changelog — cardine-lab
 
+## [Unreleased]
+
+### Fixed
+- **A failed command keeps its own error.** dsh treats stderr containing
+  `bwrap: ` as a dead runner and drops the output. Status lines from
+  `cardine-bwrap` now start with `cardine-cage:`, so a red `git` or `make`
+  stays visible. A real `bwrap:` failure still counts.
+- **One trace line per turn.** `cardine-slice-check` appends
+  `tmp/agent-trace.jsonl` so the next agent can see a red command without
+  unpacking the session. Secrets are stripped. The session stays the record.
+
 ## [0.8.0] — 2026-12-13
 
 ### Breaking
