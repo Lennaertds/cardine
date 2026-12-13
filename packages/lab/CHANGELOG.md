@@ -14,7 +14,7 @@
   that holds the API key (`~/.dsh/.env`) and calls the DeepSeek model. The agent
   inside the cage gets the socket as a read-only bind; the key never enters the
   cage. Systemd user service included. The automated review path (`auto`) sends
-  prompts via `curl` to the socket ([ADR 0022](../../docs/decisions/0022-llm-gateway-daemon.md)).
+  prompts via `curl` to the socket.
 - **`cardine-review-pr.sh auto <n>`**: automated review runner that sends the PR
   diff to the LLM gateway, runs the host gate (`make check`), and merges or
   rejects per `review-decision.sh`.
