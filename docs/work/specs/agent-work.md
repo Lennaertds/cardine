@@ -143,3 +143,22 @@ The public explanation is [docs/how-to/work.md](../../how-to/work.md). The enfor
 5. `docs/work/specs/agent-work.md` — the header says `- **Item:** [BACKLOG.md](../BACKLOG.md) · branch `docs/agent-work` when this is implemented`, but the same file's Slices section says slices 1–4 are "Done" and Status is `in progress`. The branch is described as future ("when this is implemented") while the work is claimed installed. Read only.
 
 6. `docs/work/specs/agent-work.md` — Acceptance marks `[x] A merged PR has no remote branch left (--delete-branch), and the local branch is gone or the git refusal is visible (cleanup_merged_branch)`, but `cleanup_merged_branch` is only invoked on the merge path and its `git checkout main` / `git pull` side effects are untested; the acceptance line asserts behavior the diff does not demonstrate. Read only.
+
+## Review
+
+- **PR:** #25
+- **Verdict:** REJECTED
+- **Transcript:** docs/work/reviews/2026-12-13T10-58-33Z-pr25.md
+- **Blocking:**
+
+## Findings
+
+1. `packages/lab/cardine-review-pr.sh` — in `run_review`, the rejection path calls `note_rejection_on_pr "$pr" "$log_path" "$body"`, but `note_rejection_on_pr` passes its second argument to `review_record_rel`, which requires the path to be under `$REPO_ROOT` and match `docs/work/reviews/*-pr*.md`. `$log_path` is the review log, not the transcript under `docs/work/reviews/`. `review_record_rel` will return non-zero, so the Review block is never written on the `run_review` path. Read only.
+
+2. `packages/lab/cardine-review-pr.sh` — in `cmd_auto`, the rejection path also calls `note_rejection_on_pr "$pr" "$log_path" "$body"` with the same wrong argument. The transcript file is `$transcript` in that scope, not `$log_path`. Same failure as above: `review_record_rel` rejects the log path and the Review block is skipped. Read only.
+
+3. `packages/lab/cardine-review-pr.sh` — `cleanup_merged_branch` runs `git fetch --prune origin` and `git branch -d` in the caller's checkout. The spec's Slices section claims "It does not switch the caller's branch", which is true, but the function still mutates the caller's local refs (prunes remote-tracking refs, deletes a local branch) as a side effect of a review run. The rejection path deliberately uses a worktree "so the caller's checkout is not switched"; the merge path does not. Read only.
+
+4. `docs/work/specs/agent-work.md` — the Acceptance line `[x] A rejected PR gains a Review block on the spec and no second PR (append_review_block and review_record_rel, covered by --self-test)` is marked done, but the two call sites in `cardine-review-pr.sh` pass `$log_path` to `note_rejection_on_pr`, which `review_record_rel` rejects. The acceptance asserts behavior the diff does not deliver. Read only.
+
+5. `docs/work/specs/agent-work.md` — the header says `- **Item:** [BACKLOG.md](../BACKLOG.md) · branch `docs/agent-work``, but the Slices section says slices 1–4 are "Done" and Status is `in progress`. The branch is described as the branch this spec lives on while the work is claimed installed; the header and the Slices disagree on whether the branch is future or current. Read only.
