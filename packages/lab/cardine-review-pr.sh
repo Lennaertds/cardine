@@ -197,7 +197,11 @@ run_review() {
                 printf -- '- **PR comment:** %s\n' 'posted (findings)' >>"$log_path"
                 # log_path is write_log's review record, not a temp file.
                 if [[ "$dry" -eq 0 ]]; then
-                    note_rejection_on_pr "$pr" "${REVIEW_LOG_REL:-$log_path}" "$body"
+                    if [[ -n "${REVIEW_LOG_REL:-}" ]]; then
+                        note_rejection_on_pr "$pr" "$REVIEW_LOG_REL" "$body"
+                    else
+                        say "no review record path; Review block not written"
+                    fi
                 fi
             fi
             ;;
@@ -349,7 +353,7 @@ append_review_block() {
 # is not switched. Goal and Scope are not rewritten.
 note_rejection_on_pr() {
     local pr="$1" transcript_path="$2" findings="$3"
-    local branch specs wt rel spec changed=0
+    local branch specs wt rel spec changed=0 failed=0
     branch="$(pr_head "$pr")"
     [[ -n "$branch" ]] || { say "cannot read the head of PR #$pr; Review block not written"; return 0; }
     specs="$(gh pr diff "$pr" --name-only 2>/dev/null | grep -E '^docs/work/specs/.+\.md$' | grep -v '_template\.md$' || true)"
@@ -369,9 +373,15 @@ note_rejection_on_pr() {
         return 0
     fi
     while IFS= read -r spec; do
-        [[ -n "$spec" && -f "$wt/$spec" ]] || continue
+        [[ -n "$spec" ]] || continue
+        if [[ ! -f "$wt/$spec" ]]; then
+            say "spec not in the worktree: $spec"
+            failed=1
+            continue
+        fi
         if ! append_review_block "$wt/$spec" "$pr" "$rel" "$findings"; then
-            say "could not update $spec"
+            say "could not update $spec; Review block not pushed"
+            failed=1
             continue
         fi
         if ! git -C "$wt" diff --quiet -- "$spec"; then
@@ -379,7 +389,9 @@ note_rejection_on_pr() {
             changed=1
         fi
     done <<<"$specs"
-    if [[ "$changed" -eq 1 ]]; then
+    if [[ "$failed" -eq 1 ]]; then
+        say "Review block not pushed: a spec could not be updated"
+    elif [[ "$changed" -eq 1 ]]; then
         if git -C "$wt" commit -m "docs(spec): record the rejection of PR #${pr}"; then
             # Fast-forward only. The worktree commit's parent is origin/$branch.
             git -C "$wt" push origin "HEAD:refs/heads/${branch}" \
@@ -471,6 +483,12 @@ cmd_self_test() {
     git -C "$work" commit -qm squash
     # The branch is gone on the remote. The tracking ref in this clone remains.
     git -C "$bare" update-ref -d refs/heads/feature
+    # After the squash, feature is not an ancestor of main. -d still
+    # succeeds because the tracking ref names the same commit.
+    if git -C "$work" merge-base --is-ancestor feature main; then
+        echo "cardine-review-pr: self-test: feature is an ancestor of main; this is not a squash" >&2
+        exit 1
+    fi
     git -C "$work" branch -d feature >/dev/null \
         || { echo "cardine-review-pr: self-test: branch -d refused while the upstream ref still matched" >&2; exit 1; }
     git -C "$work" show-ref --verify --quiet refs/heads/feature \
@@ -742,7 +760,11 @@ except Exception as e:
                     gh pr comment "$pr" --body "$body" >/dev/null 2>&1 || true
                     say "PR comment posted"
                     # log_path is write_log's review record, not a temp file.
-                    note_rejection_on_pr "$pr" "${REVIEW_LOG_REL:-$log_path}" "$body"
+                    if [[ -n "${REVIEW_LOG_REL:-}" ]]; then
+                        note_rejection_on_pr "$pr" "$REVIEW_LOG_REL" "$body"
+                    else
+                        say "no review record path; Review block not written"
+                    fi
                 else
                     say "REJECTED — dry run, not commenting"
                 fi
