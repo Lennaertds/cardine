@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { appendTrace, failureOf, remember, tailOf, takeFails } from "./index.js";
 
 function result(text, { isError = false, turn = 1 } = {}) {
@@ -97,5 +97,7 @@ test("the trace file keeps the last 200 lines", () => {
   assert.equal(lines.length, 200);
   assert.equal(JSON.parse(lines[0]).turn, 5);
   assert.equal(JSON.parse(lines.at(-1)).turn, 204);
-  assert.equal(existsSync(join(cwd, "tmp/agent-trace.jsonl.tmp")), false);
+  const leftovers = readdirSync(join(cwd, "tmp")).filter((name) => name.endsWith(".tmp"));
+  assert.equal(leftovers.length, 0);
+  assert.equal(existsSync(join(cwd, "tmp/agent-trace.jsonl")), true);
 });

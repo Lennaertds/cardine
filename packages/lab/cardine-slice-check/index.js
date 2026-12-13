@@ -188,7 +188,9 @@ function appendTrace(cwd, record) {
   const lines = existsSync(path) ? readLastLines(path) : [];
   lines.push(JSON.stringify(record));
   const kept = lines.length > TRACE_KEEP ? lines.slice(-TRACE_KEEP) : lines;
-  const tmp = `${path}.tmp`;
+  // A fixed name races when two sessions share this cwd. The name is unique
+  // per write; rename is atomic on the same filesystem.
+  const tmp = `${path}.${randomUUID()}.tmp`;
   writeFileSync(tmp, `${kept.join("\n")}\n`);
   renameSync(tmp, path);
 }
