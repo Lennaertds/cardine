@@ -4,7 +4,7 @@
 > **Not here:** the token log ([tokenlogger.md](tokenlogger.md)), the turn trace (`tmp/agent-trace.jsonl`).
 
 - **Item:** [BACKLOG.md](../BACKLOG.md) · branch `docs/agent-work`
-- **Status:** in progress
+- **Status:** in progress (implemented on `docs/agent-work`, not merged)
 - **Type:** docs
 - **Area:** harness
 - **Priority:** P2
@@ -103,10 +103,10 @@ The public explanation is [docs/how-to/work.md](../../how-to/work.md). The enfor
 
 ## Slices
 
-1. **Header.** Done. Type, Area, and Priority are on `docs/work/specs/_template.md` and on the kit template a new project copies. Old specs were not retrofitted.
-2. **The rule.** Done. The loop is in `AGENTS.md`. The explanation for a reader outside the repo is [docs/how-to/work.md](../../how-to/work.md).
-3. **Rejection block.** Done in `cardine-review-pr.sh`. On `REJECTED` the runner appends the Review block to each spec in the PR diff and pushes that commit. A second run with the same transcript does not append again.
-4. **Branch cleanup.** Done in the same script. After a merge it prunes, then `git branch -d` when this checkout is not on that branch and git agrees it is merged. It does not switch the caller's branch. A refusal is printed. `-D` is not used.
+1. **Header.** On this branch. Type, Area, and Priority are on `docs/work/specs/_template.md` and on the kit template a new project copies. Old specs were not retrofitted.
+2. **The rule.** On this branch. The loop is in `AGENTS.md`. The explanation for a reader outside the repo is [docs/how-to/work.md](../../how-to/work.md).
+3. **Rejection block.** On this branch, in `cardine-review-pr.sh`. On `REJECTED` the runner writes one Review block on each spec in the PR diff and pushes that commit. A later rejection replaces that block. `write_log` is not run in a subshell, so the path it sets is the path the block stores.
+4. **Branch cleanup.** On this branch, in the same script. After a merge it prunes remote-tracking refs and runs `git branch -d` when this checkout is not on that branch and git agrees it is merged. Those ref updates are the cleanup. They do not change HEAD and they do not switch the checkout. A refusal is printed. `-D` is not used.
 
 ## Acceptance
 
@@ -123,6 +123,7 @@ The public explanation is [docs/how-to/work.md](../../how-to/work.md). The enfor
 - 2026-12-13: slices 1–4 installed. The public page is `docs/how-to/work.md`.
 - 2026-12-13: PR #25 rejected. The review record must be a `docs/work/reviews/` path. Cleanup no longer switches the caller's branch. The header names this branch.
 - 2026-12-13: `docs/work/reviews/` stays. It is the full run (transcript, gate, decision). The spec only points at it, and the spec is deleted after the merge. Opening a PR updates `docs/work/logs/YYYY-MM-DD.md`. The Review block stores the repo-relative path of that review file.
+- 2026-12-13: `write_log` no longer runs in a subshell, so the path it sets is the one the Review block stores. A later rejection replaces the previous Review block. Prune and `git branch -d` update refs on purpose. They do not change HEAD.
 
 ## Review
 

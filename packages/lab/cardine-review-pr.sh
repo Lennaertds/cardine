@@ -152,7 +152,8 @@ run_review() {
     ended="$(date +%s)"
     printf '%s\n' "$out" >"$events"
     [[ "${VERBOSE:-0}" == 1 ]] && say "$out"
-    ( write_log "$pr" "$dry" "$task" "$out" "$rc" "$((ended - started))" "$events" "$base" )
+    # Not a subshell: write_log sets REVIEW_LOG and REVIEW_LOG_REL for this shell.
+    write_log "$pr" "$dry" "$task" "$out" "$rc" "$((ended - started))" "$events" "$base"
     local status_line
     status_line="$(grep -E '^STATUS: (MERGED|REJECTED|APPROVED)' <<<"$out" | tail -1 || true)"
     say "${status_line:-STATUS: (none)}"
@@ -316,13 +317,14 @@ review_record_rel() {
     printf '%s\n' "$rel"
 }
 
-# One Review block on a spec. A second call with the same transcript path
-# does not append again, and the rest of the file is left as it was.
+# One current Review block. A later rejection replaces the previous one.
+# Everything above the first "## Review" heading stays, including Goal.
 append_review_block() {
-    local file="$1" pr="$2" transcript="$3" findings="$4"
+    local file="$1" pr="$2" transcript="$3" findings="$4" kept
     [[ -f "$file" ]] || return 1
-    if [[ -n "$transcript" ]] && grep -qF -- "$transcript" "$file"; then
-        return 0
+    if grep -q '^## Review$' "$file"; then
+        kept="$(sed '/^## Review$/,$d' "$file")"
+        printf '%s\n' "$kept" >"$file"
     fi
     {
         printf '\n## Review\n\n'
@@ -409,10 +411,10 @@ cmd_self_test() {
     grep -q 'keep' "$file" || { echo "cardine-review-pr: self-test dropped the goal" >&2; exit 1; }
     grep -q -- '- \*\*PR:\*\* #9' "$file" || { echo "cardine-review-pr: self-test wrote no PR line" >&2; exit 1; }
     grep -q 'docs/work/reviews/x.md' "$file" || { echo "cardine-review-pr: self-test wrote no transcript" >&2; exit 1; }
-    before="$(wc -c <"$file")"
-    append_review_block "$file" 9 "docs/work/reviews/x.md" "again"
-    after="$(wc -c <"$file")"
-    [[ "$before" -eq "$after" ]] || { echo "cardine-review-pr: self-test appended a second block" >&2; exit 1; }
+    append_review_block "$file" 9 "docs/work/reviews/y.md" "again"
+    [[ "$(grep -c '^## Review$' "$file")" -eq 1 ]] || { echo "cardine-review-pr: self-test left more than one Review block" >&2; exit 1; }
+    grep -q 'docs/work/reviews/y.md' "$file" || { echo "cardine-review-pr: self-test did not replace the Review block" >&2; exit 1; }
+    grep -q 'docs/work/reviews/x.md' "$file" && { echo "cardine-review-pr: self-test kept the old Review block" >&2; exit 1; }
     rel="$(review_record_rel "$REPO_ROOT/docs/work/reviews/2026-12-13T00-00-00Z-pr1.md")" \
         || { echo "cardine-review-pr: self-test rejected a review record" >&2; exit 1; }
     [[ "$rel" == "docs/work/reviews/2026-12-13T00-00-00Z-pr1.md" ]] \
