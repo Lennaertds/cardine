@@ -130,3 +130,26 @@ The public explanation is [docs/how-to/work.md](../../how-to/work.md). The enfor
 
 
 
+
+<!-- cardine-review-start -->
+## Review
+
+- **PR:** #25
+- **Verdict:** REJECTED
+- **Transcript:** docs/work/reviews/2026-12-13T11-23-15Z-pr25.md
+- **Blocking:**
+
+## Findings
+
+- `packages/lab/cardine-review-pr.sh` — `note_rejection_on_pr` calls `git worktree add --detach "$wt" "origin/${branch}"` and then `git -C "$wt" push origin "HEAD:refs/heads/${branch}"`. The worktree is created detached, so the push is a non-fast-forward only if the remote moved; but more concretely, `git worktree remove --force "$wt"` runs after a push that may have failed, and the `changed=0` path leaves the worktree in place only if `git worktree remove` fails — that is handled. The real defect: `append_review_block` writes `$file.keep` inside the worktree and `mv`s it, but if `awk` fails the function returns 1 and the caller does `|| true`, so a spec that could not be rewritten is silently skipped while `changed` may still be set by a later spec. Read only.
+
+- `packages/lab/cardine-review-pr.sh` — `cleanup_merged_branch` runs `git branch -d "$branch"` before `git fetch --prune origin`. The comment claims `-d` accepts the branch because the upstream ref still matches, but `git branch -d` checks merge status against the upstream's *tracked* commit, and after `gh pr merge --squash --delete-branch` the local remote-tracking ref still points at the pre-squash commit, which is not an ancestor of `main`. The self-test reproduces exactly this by deleting the bare ref and relying on the stale tracking ref — that is the case `-d` accepts, but it is not the squash case the comment describes. Read only.
+
+- `packages/lab/cardine-review-pr.sh` — `run_review` now calls `write_log` without a subshell, so `REVIEW_LOG` and `REVIEW_LOG_REL` are set in the caller. But `write_log` is also invoked from other paths (the `cmd_auto`/`from-transcript` flow at the second `hold*` branch uses `$log_path` and `${REVIEW_LOG_REL:-$log_path}`), and `REVIEW_LOG_REL` is only assigned inside `write_log`. If that second path runs without `write_log` having set it in the same shell, the fallback is `$log_path`, which is not validated by `review_record_rel` and will be refused — the Review block is then silently not written. Read only.
+
+- `packages/lab/cardine-review-pr.sh` — `note_rejection_on_pr` selects specs with `gh pr diff "$pr" --name-only | grep -E '^docs/work/specs/.+\.md$'`. A spec added in the PR appears in the diff, but a spec that was only *modified* also appears; both are fine. However a spec whose path contains a newline or a leading `./` from `gh` output would be skipped by the anchored regex without a message. Read only.
+
+- `docs/work/specs/agent-work.md` — the `## Changed` section ends with three blank lines and the file has trailing whitespace-only lines after the last entry; not a defect by itself, but the spec claims "`make check` green" in Acceptance while the diff adds a new `--self-test` invocation to `check-review-auto.sh` whose green state is asserted, not shown. Read only.
+
+- `docs/work/logs/2026-12-13.md` — the `## Done` bullet ends and `## Went wrong` begins on the next line with no blank line between the bullet and the heading, so the heading is parsed as part of the list item in strict Markdown. Read only.
+<!-- cardine-review-end -->
