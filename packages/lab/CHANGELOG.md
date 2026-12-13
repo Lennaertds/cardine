@@ -1,5 +1,15 @@
 # Changelog — cardine-lab
 
+## [Unreleased]
+
+### Added
+- **A rejection is written back onto the spec.** `cardine-review-pr.sh`
+  appends a Review block to each spec in the PR diff and pushes that commit.
+  It does not rewrite the rest of the spec.
+- **After a merge the local branch is deleted when git agrees.** The remote
+  branch was already removed by `--delete-branch`. `git branch -d` follows
+  `git fetch --prune`. A refusal is printed. `-D` is not used.
+
 ## [0.8.0] — 2026-12-13
 
 ### Breaking

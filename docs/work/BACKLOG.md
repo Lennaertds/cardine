@@ -45,6 +45,7 @@ Priority: the **bachelorproef** (four search layers I0–I3, tokens per solved t
 | Order | Item | Category | Status |
 |------|------|-----------|--------|
 | — | [lab-and-structure-test-round](specs/lab-and-structure-test-round.md) | packages | Test and fix towards the next versions — prove it works first, extend only after that |
+| — | [agent-work](specs/agent-work.md) | harness | Work loop: spec before code, one PR per finished branch, rejection written back on the spec. P2. Installing in this change |
 
 ## Later
 

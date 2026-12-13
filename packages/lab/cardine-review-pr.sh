@@ -175,19 +175,28 @@ run_review() {
         printf -- '- **Host gate:** exit %s\n' "$gate_rc"
         printf -- '- **Action:** %s\n' "$line"
     } >>"$log_path"
+    local head_branch body
+    head_branch="$(pr_head "$pr")"
     case "$line" in
         merge\ real\ *)
             gh pr merge "$pr" --squash --delete-branch >/dev/null 2>&1 || merge_rc=$?
             printf -- '- **Merge:** %s\n' "$([[ "$merge_rc" -eq 0 ]] && echo 'done (--squash --delete-branch)' || echo "FAILED, exit $merge_rc")" >>"$log_path"
+            if [[ "$dry" -eq 0 && "$merge_rc" -eq 0 ]]; then
+                cleanup_merged_branch "$head_branch"
+            fi
             ;;
         hold*)
-            # The author reads the PR, not the log: the findings go there.
+            # The author reads the PR, not the log: the findings go there,
+            # and onto the spec when the diff contains one.
             if [[ "${final_status:-none}" == REJECTED ]]; then
-                local body
                 body="$(sed -n '/^## Findings/,/^## Evidence/p' <<<"$out" | sed '${/^## Evidence$/d;}')"
                 [[ -n "$body" ]] || body="$(sed -n '/^## Findings/,/^STATUS:/p' <<<"$out")"
-                gh pr comment "$pr" --body "${body:-Reviewer rejected without a findings block; see docs/work/reviews.}" >/dev/null 2>&1 || true
+                body="${body:-Reviewer rejected without a findings block; see docs/work/reviews.}"
+                gh pr comment "$pr" --body "$body" >/dev/null 2>&1 || true
                 printf -- '- **PR comment:** %s\n' 'posted (findings)' >>"$log_path"
+                if [[ "$dry" -eq 0 ]]; then
+                    note_rejection_on_pr "$pr" "$log_path" "$body"
+                fi
             fi
             ;;
     esac
@@ -283,6 +292,112 @@ pr_base() {
     base="$(gh pr view "$pr" --json baseRefName -q .baseRefName 2>/dev/null || true)"
     [[ -n "$base" ]] || die "cannot read the base branch of PR #$pr (gh pr view) — is the PR open?"
     printf '%s\n' "$base"
+}
+
+pr_head() {
+    local pr="$1" head
+    head="$(gh pr view "$pr" --json headRefName -q .headRefName 2>/dev/null || true)"
+    printf '%s\n' "$head"
+}
+
+# One Review block on a spec. A second call with the same transcript path
+# does not append again, and the rest of the file is left as it was.
+append_review_block() {
+    local file="$1" pr="$2" transcript="$3" findings="$4"
+    [[ -f "$file" ]] || return 1
+    if [[ -n "$transcript" ]] && grep -qF -- "$transcript" "$file"; then
+        return 0
+    fi
+    {
+        printf '\n## Review\n\n'
+        printf -- '- **PR:** #%s\n' "$pr"
+        printf -- '- **Verdict:** REJECTED\n'
+        printf -- '- **Transcript:** %s\n' "$transcript"
+        printf -- '- **Blocking:**\n\n'
+        printf '%s\n' "$findings"
+    } >>"$file"
+}
+
+# REJECTED: append the Review block to every spec in the PR diff and push
+# that one commit to the PR branch. A worktree, so the caller's checkout
+# is not switched. Goal and Scope are not rewritten.
+note_rejection_on_pr() {
+    local pr="$1" transcript_path="$2" findings="$3"
+    local branch specs wt rel spec changed=0
+    branch="$(pr_head "$pr")"
+    [[ -n "$branch" ]] || { say "cannot read the head of PR #$pr; Review block not written"; return 0; }
+    specs="$(gh pr diff "$pr" --name-only 2>/dev/null | grep -E '^docs/work/specs/.+\.md$' | grep -v '_template\.md$' || true)"
+    if [[ -z "$specs" ]]; then
+        say "no spec in PR #$pr; findings stay on the PR comment"
+        return 0
+    fi
+    git fetch origin "$branch" || { say "fetch of $branch failed; Review block not written"; return 0; }
+    wt="$(mktemp -d /tmp/cardine-review-wt.XXXXXX)"
+    if ! git worktree add --detach "$wt" "origin/${branch}"; then
+        say "worktree for $branch failed; Review block not written"
+        rm -rf "$wt"
+        return 0
+    fi
+    rel="${transcript_path#"$REPO_ROOT"/}"
+    while IFS= read -r spec; do
+        [[ -n "$spec" && -f "$wt/$spec" ]] || continue
+        append_review_block "$wt/$spec" "$pr" "$rel" "$findings" || true
+        if ! git -C "$wt" diff --quiet -- "$spec"; then
+            git -C "$wt" add -- "$spec"
+            changed=1
+        fi
+    done <<<"$specs"
+    if [[ "$changed" -eq 1 ]]; then
+        if git -C "$wt" commit -m "docs(spec): record the rejection of PR #${pr}"; then
+            git -C "$wt" push origin "HEAD:refs/heads/${branch}" \
+                || say "push of the Review block for PR #$pr failed"
+        else
+            say "commit of the Review block for PR #$pr failed"
+        fi
+    fi
+    git worktree remove --force "$wt" || true
+}
+
+# After a merge the remote branch is already deleted (--delete-branch).
+# Drop the remote-tracking ref, then delete the local branch only when
+# git agrees it is merged. A refusal is printed. -D is never used.
+cleanup_merged_branch() {
+    local branch="$1" cur
+    [[ -n "$branch" ]] || return 0
+    git fetch --prune origin || { say "fetch --prune failed"; return 0; }
+    cur="$(git rev-parse --abbrev-ref HEAD)"
+    if [[ "$cur" == "$branch" ]]; then
+        if ! git checkout main; then
+            say "still on $branch; checkout of main failed, so the local branch stays"
+            return 0
+        fi
+        git pull --ff-only origin main || say "pull of main failed"
+    fi
+    if git show-ref --verify --quiet "refs/heads/${branch}"; then
+        if git branch -d "$branch"; then
+            say "deleted local branch $branch"
+        else
+            say "local branch $branch not deleted: git branch -d refused. Not using -D."
+        fi
+    fi
+}
+
+cmd_self_test() {
+    local dir file before after
+    dir="$(mktemp -d)"
+    file="$dir/spec.md"
+    printf '# Spec\n\n## Goal\n\nkeep\n' >"$file"
+    append_review_block "$file" 9 "docs/work/reviews/x.md" $'1. packages/lab/x: broken\n'
+    grep -q '## Goal' "$file" || { echo "cardine-review-pr: self-test rewrote the spec" >&2; exit 1; }
+    grep -q 'keep' "$file" || { echo "cardine-review-pr: self-test dropped the goal" >&2; exit 1; }
+    grep -q -- '- \*\*PR:\*\* #9' "$file" || { echo "cardine-review-pr: self-test wrote no PR line" >&2; exit 1; }
+    grep -q 'docs/work/reviews/x.md' "$file" || { echo "cardine-review-pr: self-test wrote no transcript" >&2; exit 1; }
+    before="$(wc -c <"$file")"
+    append_review_block "$file" 9 "docs/work/reviews/x.md" "again"
+    after="$(wc -c <"$file")"
+    [[ "$before" -eq "$after" ]] || { echo "cardine-review-pr: self-test appended a second block" >&2; exit 1; }
+    rm -rf "$dir"
+    echo "cardine-review-pr: self-test green"
 }
 
 # One task text for both ways to run: the direct `dsh` call here, and the
@@ -521,7 +636,8 @@ except Exception as e:
     # REJECTED + gate exit 0 makes review-decision.sh print
     # "hold real reviewer rejected". That matches hold* and returns 1.
     # A line that matches nothing returns 2, never a silent 0.
-    local merge_rc=0
+    local merge_rc=0 head_branch body
+    head_branch="$(pr_head "$pr")"
     case "$line" in
         merge\ real\ *)
             if [[ "$dry" -eq 0 ]]; then
@@ -529,6 +645,7 @@ except Exception as e:
                 gh pr merge "$pr" --squash --delete-branch >/dev/null 2>&1 || merge_rc=$?
                 if [[ "$merge_rc" -eq 0 ]]; then
                     say "merged: PR #$pr (--squash --delete-branch)"
+                    cleanup_merged_branch "$head_branch"
                     return 0
                 fi
                 say "merge FAILED, exit $merge_rc"
@@ -539,12 +656,13 @@ except Exception as e:
             ;;
         hold*)
             if [[ "${final_status:-none}" == REJECTED ]]; then
-                local body
                 body="$(sed -n '/^## Findings/,/^## Evidence/p' "$transcript" | sed '${/^## Evidence$/d;}')"
                 [[ -n "$body" ]] || body="$(sed -n '/^## Findings/,/^STATUS:/p' "$transcript")"
+                body="${body:-Reviewer rejected without a findings block; see docs/work/reviews.}"
                 if [[ "$dry" -eq 0 ]]; then
-                    gh pr comment "$pr" --body "${body:-Reviewer rejected without a findings block; see docs/work/reviews.}" >/dev/null 2>&1 || true
+                    gh pr comment "$pr" --body "$body" >/dev/null 2>&1 || true
                     say "PR comment posted"
+                    note_rejection_on_pr "$pr" "$log_path" "$body"
                 else
                     say "REJECTED — dry run, not commenting"
                 fi
@@ -619,6 +737,7 @@ case "${1:-}" in
     wait) shift; cmd_wait "$@" ;;
     start) shift; cmd_start "$@" ;;
     auto) shift; cmd_auto "$@" ;;
+    self-test|--self-test) cmd_self_test ;;
     from-transcript) shift; cmd_from_transcript "$@" ;;
     ""|-h|--help|help)
         sed -n '2,27p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'

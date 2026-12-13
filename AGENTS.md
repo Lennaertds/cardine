@@ -33,18 +33,30 @@
 - Do not read, show or commit secrets and `.env`; new variables only in the app's `.env.example`.
 - Do not copy anything from `data/raw/` or `data/runtime/` into code, tests, logs or answers.
 - Do not rewrite `bron/bronnen.md` or the snapshots in `bron/` (only add).
-- Git writes (commit, push, branch cleanup) only after the user's "Do you want me to commit?" permission — see [Git](#git). A rejected permission lasts for the rest of the chat.
+- Git writes (commit, push, branch cleanup) follow [Work](#work) and [Git](#git). A rejected permission lasts for the rest of the chat.
 - No new folder at the root or in `docs/` without asking.
 - Do not delete, move, or rewrite a file the user attached or named. If `make check` is red because of that file, say so and stop. Do not make the check green by removing it.
 - Do not write chain-of-thought, session transcripts, or working notes into the repo, including `docs/work/specs/`.
 - Do not call `mcp__jarvis__indexRepo` (breaks in the bwrap sandbox and leaves stale `.lock` files); if the index is missing, ask the user to run `make index`.
 - **`bron/pdfs/` is not in git** (166 MB, see [bron/pdfs/README.md](bron/pdfs/README.md)). Never `git add` that folder.
 
+## Work
+
+A question that does not change the repo gets an answer and no spec. A typo, a dead link, or a one-line script fix is the quick fix: no spec. Any other change starts in `docs/work/specs/<slug>.md` before code is edited. The header carries Type (`feat`, `fix`, `docs`, `refactor`, `chore`), Area (`harness`, `packages`, `kit`, `research`, `docs`), and Priority (P0–P3). What those mean: [docs/how-to/work.md](docs/how-to/work.md).
+
+- Same outcome, changed plan: edit the open spec. A different outcome: a new spec, and the old one points at it.
+- Update the spec in the same turn as the plan or the code. Status, and what is left. One line under **Changed** when the goal moves.
+- One spec, one branch, one PR. Several PRs only when a slice can merge on its own. Several commits on the branch are fine: one per slice, not per file.
+- The agent does not merge. The reviewer does. A rejection is a **Review** block on the spec and more commits on the same PR. The full transcript stays in `docs/work/reviews/`.
+
 ## Git
 
-Default: the agent **reads** git (`status`, `log`, `diff`, `fetch`, `branch`) and **pulls**. Everything that writes history needs permission.
+Default: the agent **reads** git (`status`, `log`, `diff`, `fetch`, `branch`) and **pulls**.
 
-**Permission — ask once, at the start of the chat:**
+**Permission:**
+
+- An open spec for work the user already asked for: commit, branch, push, open the PR, and run the reviewer. Do not ask "Do you want me to commit?"
+- Anything else, ask once at the start of the chat:
 
 > Do you want me to commit?
 
