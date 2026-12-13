@@ -323,11 +323,15 @@ review_record_rel() {
 append_review_block() {
     local file="$1" pr="$2" transcript="$3" findings="$4"
     [[ -f "$file" ]] || return 1
-    awk '
+    if ! awk '
         /<!-- cardine-review-start -->/ { skip = 1; next }
         /<!-- cardine-review-end -->/ { skip = 0; next }
         skip != 1 { print }
-    ' "$file" >"$file.keep"
+    ' "$file" >"$file.keep"; then
+        rm -f "$file.keep"
+        return 1
+    fi
+    [[ -s "$file.keep" ]] || { rm -f "$file.keep"; return 1; }
     mv "$file.keep" "$file"
     {
         printf '\n<!-- cardine-review-start -->\n## Review\n\n'
@@ -374,7 +378,8 @@ note_rejection_on_pr() {
     done <<<"$specs"
     if [[ "$changed" -eq 1 ]]; then
         if git -C "$wt" commit -m "docs(spec): record the rejection of PR #${pr}"; then
-            git -C "$wt" push origin "HEAD:refs/heads/${branch}" \
+            git -C "$wt" push --force-with-lease="refs/heads/${branch}:$(git rev-parse "origin/${branch}")" \
+                origin "HEAD:refs/heads/${branch}" \
                 || say "push of the Review block for PR #$pr failed"
         else
             say "commit of the Review block for PR #$pr failed"
@@ -434,7 +439,36 @@ cmd_self_test() {
         echo "cardine-review-pr: self-test accepted a path outside the repo" >&2
         exit 1
     fi
-    rm -rf "$dir"
+    # gh pr merge --delete-branch removes the branch on GitHub. The
+    # remote-tracking ref in this clone still points at the same commit
+    # until prune. git branch -d accepts that as merged, even when the
+    # commit is not an ancestor of main (a squash).
+    local root bare work
+    root="$(mktemp -d)"
+    bare="$root/bare.git"
+    work="$root/work"
+    git init -q --bare "$bare"
+    git init -q "$work"
+    git -C "$work" config user.email 'self-test@cardine.local'
+    git -C "$work" config user.name 'self-test'
+    git -C "$work" config commit.gpgsign false
+    git -C "$work" remote add origin "$bare"
+    printf 'a\n' >"$work/f"
+    git -C "$work" add f
+    git -C "$work" commit -qm init
+    git -C "$work" branch -M main
+    git -C "$work" push -q origin main
+    git -C "$work" checkout -q -b feature
+    printf 'b\n' >"$work/f"
+    git -C "$work" commit -qam feature
+    git -C "$work" push -q -u origin feature
+    git -C "$bare" update-ref -d refs/heads/feature
+    git -C "$work" checkout -q main
+    git -C "$work" branch -d feature >/dev/null \
+        || { echo "cardine-review-pr: self-test: branch -d refused while the upstream ref still matched" >&2; exit 1; }
+    git -C "$work" show-ref --verify --quiet refs/heads/feature \
+        && { echo "cardine-review-pr: self-test: feature branch still exists" >&2; exit 1; }
+    rm -rf "$root" "$dir"
     echo "cardine-review-pr: self-test green"
 }
 
