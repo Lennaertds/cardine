@@ -188,6 +188,7 @@ Not to be executed now. Only after A1–A2–A5 (at minimum) plus an explicit ye
 | Improving over Cursor | **Indexing** exact-first (§69) at the core; plus structure (A6), the check ladder (A7), a folder spine (A9) and dual formats (A8); no Cloud/Composer parity |
 | Measurement plan | Fixed H, vary M; C4 without a check vs check+revert; tokens × compliance (A6); measure indexing quality separately |
 | Default LLM | DeepSeek API (cost); Kimi peer (§142); frontier optional; **no** own inference serving |
+| Learning areas (good fits for Cardine) | **1. Vector DB & Knowledge Graphs** — I3 (BACKLOG 4, 6); **2. Observability / Tracing** — after tokenlogger + app; **3. Cloud Deployment / CI/CD** — separate project, no runtime yet. See BACKLOG Later. |
 
 Recorded as ADRs in `docs/decisions/` — see the programme § B.
 

@@ -164,7 +164,7 @@ Zoekt-only fallback: **not needed**. SCIP references worked after scip-python. T
 | X3 Repo map | open | a small own one later (§16) |
 | X4 Doc weighting | open | fit for this repo |
 | X5 Multi-root | **observation** | Two `jarvis index` calls; cross-repo search works |
-| X6 Embeddings | **no v1** | semantic extra not in the smoke test |
+| X6 Embeddings | **no v1 (product); yes for I3 (bachelorproef)** | semantic extra not in the smoke test; I3 needs a vector DB library (pgvector/Qdrant/Chroma) — choose before first measurement run. See BACKLOG items 4, 6 |
 | X7 Fork | **no by default** | Arch path: uv + setup.sh + npm prefix; no fork blocker |
 | Smoke test of jarvis on Arch | **done** | see the table above |
 | Mount on `dsh --profile acp` | stands | `mcp__jarvis__*`. A fresh ACP start sees the tools. An already open Zed thread does not. How-to: [zed-dsh](../how-to/zed-dsh.md) |

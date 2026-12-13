@@ -55,4 +55,8 @@ local.mk
 package-lock.json
 yarn.lock
 
+# --- Stale run-output files ---------------------------------------------------
+err.txt
+out.txt
+
 # --- Specifiek voor dit project -----------------------------------------------

@@ -39,6 +39,7 @@
 - Do not write chain-of-thought, session transcripts, or working notes into the repo, including `docs/work/specs/`.
 - Do not call `mcp__jarvis__indexRepo` (breaks in the bwrap sandbox and leaves stale `.lock` files); if the index is missing, ask the user to run `make index`.
 - **`bron/pdfs/` is not in git** (166 MB, see [bron/pdfs/README.md](bron/pdfs/README.md)). Never `git add` that folder.
+- **Dirty files (untracked or unstaged changes) that don't belong to the current work must be cleaned up or committed on their own branch and PR.** Before starting any task, run `git status`. For every untracked file or unstaged change, decide: (a) it belongs to real work → commit it (on its own branch if unrelated to this task); (b) it is a temp/log file → `.gitignore` or delete; (c) it is a review transcript → it belongs in git (see review workflow). Never leave stale dirty files behind — they cause noise in diffs, confuse reviewers, and risk being committed accidentally. The workflow under [Git](#git) handles this: step 2 deletes merged branches, and step 4 stages only task files — but the agent must also check whether existing dirty files predate this task and handle them before editing.
 
 ## Git
 

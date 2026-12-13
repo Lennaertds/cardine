@@ -96,7 +96,12 @@ flowchart LR
 
 **Core vs host:** value = indexing + structure. Host = Zed (shell, watch, panel). Loop = imported DSH. Zed Agent and its grep stay in the binary and should be off on this path.
 
-**Not in v1:** obs dashboard, Cloud Agents, multi-user, inference serving, extension marketplace, an own Zed or DSH fork, a heavy container runtime for the IDE itself, a second chat UI, a repo spine.
+**Not in v1 (product):** obs dashboard, Cloud Agents, multi-user, inference serving, extension marketplace, an own Zed or DSH fork, a heavy container runtime for the IDE itself, a second chat UI, a repo spine.
+
+**Learning path — good fits (2026-12-11):**
+- **Vector DB (I3)** — the bachelorproef needs it; library choice still open (pgvector/Qdrant/Chroma). See BACKLOG items 4, 6.
+- **Observability (OTel)** — infra exists in docs; start with the tokenlogger first, then OTel after an app exists.
+- **Cloud deployment / CI/CD** — no runtime chosen yet (ADR 0001); local-first philosophy. Do this in a separate project.
 
 The A4 shortlist for the IDE and the parent plan: gone — decisions in [ADR 0002](../decisions/0002-the-ide-shell-is-upstream-zed-pulled-as-a-pinned-release-without-fork.md) and the product docs.
 
