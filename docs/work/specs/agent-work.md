@@ -126,3 +126,28 @@ The public explanation is [docs/how-to/work.md](../../how-to/work.md). The enfor
 - 2026-12-13: `write_log` no longer runs in a subshell, so the path it sets is the one the Review block stores. A later rejection replaces the previous Review block. Prune and `git branch -d` update refs on purpose. They do not change HEAD.
 - 2026-12-13: a fenced example is not the Review block. Earlier rejection text is not part of this spec. The review files of those runs are not in this diff.
 
+
+## Review
+
+- **PR:** #25
+- **Verdict:** REJECTED
+- **Transcript:** docs/work/reviews/2026-12-13T11-12-12Z-pr25.md
+- **Blocking:**
+
+## Findings
+
+- `packages/lab/cardine-review-pr.sh` — `append_review_block` truncates the spec at the first `## Review` heading outside a fence, but the spec template and `docs/work/specs/agent-work.md` place `## Review` content *before* later sections (`## Slices`, `## Acceptance`, `## Changed`). The self-test only proves `## Slices` survives when it sits *above* the fenced example and no real `## Review` block exists yet; on a second rejection the truncation deletes everything after the first `## Review`, including `## Acceptance` and `## Changed`. The self-test's "did not replace" check passes only because the replacement block is appended at the end, so the ordering guarantee is not actually tested. read only
+
+- `packages/lab/cardine-review-pr.sh` — `note_rejection_on_pr` runs `git worktree add --detach "$wt" "origin/${branch}"` and then `git -C "$wt" commit` / `git -C "$wt" push origin "HEAD:refs/heads/${branch}"`. A detached HEAD commit is pushed to the branch, but the local branch ref is never updated, and `git worktree remove --force` discards the commit locally. That is fine for the remote, but the function returns 0 even when the push failed (only `say`), so the caller cannot tell a rejection was not recorded. read only
+
+- `packages/lab/cardine-review-pr.sh` — `cleanup_merged_branch` is called from `run_review` after `gh pr merge ... --delete-branch`, but `head_branch` is captured with `pr_head "$pr"` *before* the merge. After `--delete-branch` the remote ref is gone; `git fetch --prune origin` then removes the remote-tracking ref, and `git branch -d "$branch"` will refuse because the local branch is no longer "merged into its upstream" (upstream is gone). The stated behavior ("deleted when git agrees it is merged") therefore rarely fires; the branch is left behind with a printed refusal. read only
+
+- `packages/lab/cardine-review-pr.sh` — `cmd_self_test` calls `review_record_rel "$REPO_ROOT/docs/work/reviews/..."` and asserts the result, but `REPO_ROOT` is not shown as set in the diff for the self-test path; if `REPO_ROOT` is empty the test compares against `/docs/work/reviews/...` and the assertion `[[ "$rel" == "docs/work/reviews/..." ]]` fails. The diff does not show `REPO_ROOT` being initialized before `cmd_self_test` runs. read only
+
+- `docs/work/specs/agent-work.md` — the spec's `## Review` block example is inside a fenced code block, but the spec also states "a fenced example is not the Review block" while `append_review_block`'s awk toggles `fence` on any line starting with ` ``` `. A spec that uses `~~~` fences or indented fences would be truncated at a `## Review` inside them. The self-test only covers backtick fences. read only
+
+- `docs/work/logs/2026-12-13.md` — the log claims "#26's trace could write back a line that started mid-record, and it redacted only the first assignment on a line. Both are fixed on that branch." but PR #26 is not in this diff; the log records work that is not part of this PR as if it landed. read only
+
+- `AGENTS.md` — the new rule says "An open spec for work the user already asked for: commit, branch, push, open the PR, and run the reviewer. Do not ask 'Do you want me to commit?'" but the same section still says "Anything else, ask once at the start of the chat" and the hard prohibitions below are unchanged; the diff does not show the hard-prohibition list being reconciled with the new auto-commit permission, so an agent reading only the prohibitions can still refuse to commit. read only
+
+- `packages/lab/cardine-review-pr.sh` — `note_rejection_on_pr` greps `gh pr diff "$pr" --name-only` for `^docs/work/specs/.+\.md$`, but `gh pr diff --name-only` output paths are repo-relative without a leading `./`; the regex is fine, however the function then does `[[ -f "$wt/$spec" ]]` and silently `continue`s on a missing file, so a spec added in the PR but not present at `origin/${branch}` (e.g. renamed) is skipped without a message. read only
