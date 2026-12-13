@@ -106,7 +106,12 @@ function run(cwd, signal) {
         env: { ...process.env, PATH: process.env.PATH },
       });
     } catch (error) {
-      finish({ code: 0, aborted: true, stderr: error instanceof Error ? error.message : String(error) });
+      const aborted = signal.aborted;
+      finish({
+        code: aborted ? 0 : 127,
+        aborted,
+        stderr: error instanceof Error ? error.message : String(error),
+      });
       return;
     }
     let stderr = "";
@@ -119,8 +124,17 @@ function run(cwd, signal) {
       finish({ code: aborted ? 0 : 127, aborted, stderr: error.message });
     });
     child.on("close", (code, childSignal) => {
-      const aborted = signal.aborted || childSignal !== null;
-      finish({ code: aborted ? 0 : (code ?? 1), aborted, stderr });
+      // Our own abort (user cancel or the check deadline) closes the turn
+      // without steering. An external signal is a failed check, not a pass.
+      if (signal.aborted) {
+        finish({ code: 0, aborted: true, stderr });
+        return;
+      }
+      if (childSignal !== null) {
+        finish({ code: 1, aborted: false, stderr: `${stderr}\nkilled by ${childSignal}` });
+        return;
+      }
+      finish({ code: code ?? 1, aborted: false, stderr });
     });
   });
 }
