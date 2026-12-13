@@ -75,10 +75,20 @@ test("a fail from an earlier turn is still in this turn's trace", () => {
       },
     },
   );
-  const got = takeFails("sess-turns", 3);
-  assert.equal(got.length, 1);
+  remember(
+    { id: "sess-turns" },
+    {
+      type: "tool/result",
+      data: {
+        turn: 5,
+        message: { isError: true, content: [{ type: "text", text: "later" }] },
+      },
+    },
+  );
+  const got = takeFails("sess-turns");
+  assert.equal(got.length, 2);
   assert.equal(got[0].cmd, "unknown");
-  assert.equal(takeFails("sess-turns", 3).length, 0);
+  assert.equal(takeFails("sess-turns").length, 0);
 });
 
 test("an infrastructure error has no exit line", () => {

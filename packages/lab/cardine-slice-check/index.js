@@ -131,23 +131,14 @@ function remember(session, event) {
   fails.set(id, list);
 }
 
-function takeFails(id, turn) {
+// Every fail still held for this session goes out with the turn that is
+// stopping. A result tagged with a later turn number would otherwise sit
+// in the map and never be written.
+function takeFails(id) {
   if (!id) return [];
   const all = fails.get(id) ?? [];
-  const mine = [];
-  const rest = [];
-  for (const fail of all) {
-    const n = typeof fail.turn === "number" ? fail.turn : turn;
-    if (typeof turn !== "number" || n <= turn) {
-      const { turn: _turn, ...item } = fail;
-      mine.push(item);
-    } else {
-      rest.push(fail);
-    }
-  }
-  if (rest.length) fails.set(id, rest);
-  else fails.delete(id);
-  return mine;
+  fails.delete(id);
+  return all.map(({ turn: _turn, ...item }) => item);
 }
 
 function forget(session) {
@@ -275,7 +266,7 @@ function apply(ctx) {
         turn,
         cwd,
         ...(check ? { check } : {}),
-        fails: takeFails(id, turn),
+        fails: takeFails(id),
       });
     } catch (error) {
       console.error(`cardine-slice-check: ${error instanceof Error ? error.message : String(error)}`);
