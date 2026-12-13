@@ -1,6 +1,6 @@
 # Changelog — cardine-lab
 
-## Unreleased
+## [0.8.0] — 2026-12-13
 
 ### Breaking
 - **Wide mode is removed.** `CARDINE_BWRAP_WIDE` makes `cardine-bwrap` exit,
@@ -8,6 +8,60 @@
   `DeepSeek Harness (full)`. The profiles are `cardine` and `cardine-reviewer`
   ([ADR 0021](../../docs/decisions/0021-the-only-profiles-are-cardine-and-cardine-reviewer.md)).
   `make sandbox-wide` and `check-bwrap-wide.sh` are gone.
+
+### Added
+- **LLM gateway daemon** (`llm-gateway-daemon`): host-side Unix socket daemon
+  that holds the API key (`~/.dsh/.env`) and calls the DeepSeek model. The agent
+  inside the cage gets the socket as a read-only bind; the key never enters the
+  cage. Systemd user service included. The automated review path (`auto`) sends
+  prompts via `curl` to the socket.
+- **`cardine-review-pr.sh auto <n>`**: automated review runner that sends the PR
+  diff to the LLM gateway, runs the host gate (`make check`), and merges or
+  rejects per `review-decision.sh`.
+- **`cardine-review-gate.sh --mode auto`**: validates the automated reviewer's
+  transcript structure (token, diff paths, STATUS line).
+- **`review-decision.sh`**: pure-function decider that merges only on
+  `APPROVED` + green host gate + no `--dry-run`.
+- **`turn-watch.js`**: separate watchdog process for `cardine-slice-check` that
+  SIGKILLs dsh when a turn is still open after the hard deadline, preventing
+  stuck agent loops.
+- **`cardine-reviewer` profile setup** via `cardine-review-pr.sh setup`: creates
+  a separate DSH profile with read-only tools and a reviewer-specific AGENTS.md.
+- **SSH-agent forwarding** in every cage variant: the newest socket that holds a
+  key is inherited, so commit signing works from the agent shell.
+- **`/etc/passwd` is readable** inside the cage (OpenSSH needs it); `/etc/shadow`
+  stays closed.
+
+### Changed
+- **`cardine-slice-check`** now arms a turn watchdog per session: after an answer
+  is committed, a soft timer cancels the turn, and a hard timer (separate process)
+  kills dsh if the turn is still open. Environment variables `CARDINE_TURN_CLOSE_MS`,
+  `CARDINE_TURN_KILL_MS`, `CARDINE_CHECK_TIMEOUT_MS` and `CARDINE_TURN_WATCH=0`
+  control the behaviour.
+- **`install-lab.sh`**: the done message now recommends installing the LLM gateway
+  daemon as a systemd user service.
+- **`check-bwrap-secrets.sh`** proves the ssh-agent pair: forwarded socket with a
+  key, or no agent at all. Uses `ssh-add` exit code (locale-independent) instead
+  of grep on an English string.
+- **`check-language.sh`** skips review transcripts (`docs/work/reviews/`) and
+  misplaced review files that match the `# Review of PR #` header.
+- **`check-sandbox.sh`**: `danger-full-access` is forbidden; wide-mode checks
+  removed.
+
+### Fixed
+- **Reviewer no longer runs inside the cage**: detected by its own `/tmp` mount,
+  exits with a clear message instead of producing an untrustworthy verdict.
+- **`gh` is unmasked**: `gh/hosts.yml` was an empty ro mask; now a plain ro bind
+  so `gh` sees the real login.
+- **Review gate counts tool calls** from `Tool:` lines (plain transcript) instead
+  of `--json` events (truncated at 8 KiB).
+- **Automated review verdict** is the last line only: a quoted `STATUS` inside a
+  cut-off answer is no longer counted as the real verdict.
+- **Daemon self-test** trap runs on process exit, not on function return.
+- **Daemon refuses prompts with private-key headers** (built from pieces to keep
+  it out of `git diff`).
+
+[0.8.0]: https://github.com/Lennaertds/cardine/compare/lab-v0.7.0...lab-v0.8.0
 
 ## [0.7.0] — 2026-11-30
 

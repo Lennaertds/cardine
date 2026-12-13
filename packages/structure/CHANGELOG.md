@@ -1,5 +1,16 @@
 # Changelog — cardine
 
+## [1.0.1] — 2026-12-13
+
+### Changed
+- **Kit files** are all in English now (ADR 0018): 20 kit files translated,
+  `local.mk` no longer shipped in the distribution copy (it was gitignored
+  and untracked but included in the tarball).
+- **`new-project.sh`** resolves symlinks before reading the `KIT_DIR` path (npm
+  `bin`-command points to `<prefix>/bin`, not the real script location).
+- **`AGENTS.md` in the kit** now includes the review workflow, the SSH-agent
+  forwarding mechanism, the automated review path and role distinctions.
+
 ## [1.0.0] — 2026-11-26
 
 ### Breaking

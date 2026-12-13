@@ -1,6 +1,6 @@
 {
   "name": "cardine",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Cardine — the project standard for every project, regardless of editor or subscription. Mirrored from kit/.",
   "bin": {
     "cardine": "bin/cardine"
