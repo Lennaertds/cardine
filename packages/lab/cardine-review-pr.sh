@@ -194,8 +194,9 @@ run_review() {
                 body="${body:-Reviewer rejected without a findings block; see docs/work/reviews.}"
                 gh pr comment "$pr" --body "$body" >/dev/null 2>&1 || true
                 printf -- '- **PR comment:** %s\n' 'posted (findings)' >>"$log_path"
+                # log_path is write_log's review record, not a temp file.
                 if [[ "$dry" -eq 0 ]]; then
-                    note_rejection_on_pr "$pr" "$log_path" "$body"
+                    note_rejection_on_pr "$pr" "${REVIEW_LOG_REL:-$log_path}" "$body"
                 fi
             fi
             ;;
@@ -272,8 +273,11 @@ write_log() {
             printf '\n## Event stream (--json)\n\n```jsonl\n%s\n```\n' "$(cat "$events")"
         fi
     } >"$log"
+    # REVIEW_LOG is this file. It is the transcript, the gate and the decision.
+    # REVIEW_LOG_REL is the repo-relative path the spec's Review block stores.
     REVIEW_LOG="$log"
-    say "log: ${log#"$REPO_ROOT"/}" >&2
+    REVIEW_LOG_REL="${log#"$REPO_ROOT"/}"
+    say "log: $REVIEW_LOG_REL" >&2
 }
 
 notify() {
@@ -300,12 +304,14 @@ pr_head() {
     printf '%s\n' "$head"
 }
 
-# The review record lives in the repo. Anything else (a temp path, an
-# absolute path outside the tree) is refused, so the spec never stores it.
+# The review record is the file write_log writes: docs/work/reviews/<stamp>-pr<n>.md.
+# Accept that path relative to the repo, or absolute under $REPO_ROOT.
+# Anything else is refused, so a temp path never lands in the spec.
 review_record_rel() {
-    local path="$1" rel
-    [[ "$path" == "$REPO_ROOT"/* ]] || return 1
-    rel="${path#"$REPO_ROOT"/}"
+    local path="$1" rel="$1"
+    if [[ "$path" == "$REPO_ROOT"/* ]]; then
+        rel="${path#"$REPO_ROOT"/}"
+    fi
     [[ "$rel" == docs/work/reviews/*-pr*.md ]] || return 1
     printf '%s\n' "$rel"
 }
@@ -411,6 +417,10 @@ cmd_self_test() {
         || { echo "cardine-review-pr: self-test rejected a review record" >&2; exit 1; }
     [[ "$rel" == "docs/work/reviews/2026-12-13T00-00-00Z-pr1.md" ]] \
         || { echo "cardine-review-pr: self-test kept a bad relative path: $rel" >&2; exit 1; }
+    rel="$(review_record_rel "docs/work/reviews/2026-12-13T00-00-00Z-pr1.md")" \
+        || { echo "cardine-review-pr: self-test rejected a relative review record" >&2; exit 1; }
+    [[ "$rel" == "docs/work/reviews/2026-12-13T00-00-00Z-pr1.md" ]] \
+        || { echo "cardine-review-pr: self-test rewrote a relative path: $rel" >&2; exit 1; }
     if review_record_rel "/tmp/pr1.md"; then
         echo "cardine-review-pr: self-test accepted a path outside the repo" >&2
         exit 1
@@ -681,7 +691,8 @@ except Exception as e:
                 if [[ "$dry" -eq 0 ]]; then
                     gh pr comment "$pr" --body "$body" >/dev/null 2>&1 || true
                     say "PR comment posted"
-                    note_rejection_on_pr "$pr" "$log_path" "$body"
+                    # log_path is write_log's review record, not a temp file.
+                    note_rejection_on_pr "$pr" "${REVIEW_LOG_REL:-$log_path}" "$body"
                 else
                     say "REJECTED — dry run, not commenting"
                 fi

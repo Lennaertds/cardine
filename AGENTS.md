@@ -47,7 +47,8 @@ A question that does not change the repo gets an answer and no spec. A typo, a d
 - Same outcome, changed plan: edit the open spec. A different outcome: a new spec, and the old one points at it.
 - Update the spec in the same turn as the plan or the code. Status, and what is left. One line under **Changed** when the goal moves.
 - One spec, one branch, one PR. Several PRs only when a slice can merge on its own. Several commits on the branch are fine: one per slice, not per file.
-- The agent does not merge. The reviewer does. A rejection is a **Review** block on the spec and more commits on the same PR. The full transcript stays in `docs/work/reviews/`.
+- The agent does not merge. The reviewer does. A rejection is a **Review** block on the spec and more commits on the same PR. The full run stays in `docs/work/reviews/`: that file is the transcript, the gate and the decision, and the spec is deleted after the merge. The block on the spec only points at it.
+- Opening a PR updates today's `docs/work/logs/YYYY-MM-DD.md` (create it from `_template.md` if it is missing): what landed, the PR link, and what went wrong. One day, one file.
 
 ## Git
 
@@ -73,7 +74,7 @@ Default: the agent **reads** git (`status`, `log`, `diff`, `fetch`, `branch`) an
 3. Only when no existing branch fits: `git checkout -b <type>/<short-kebab-description>` — type is `feat`, `fix`, `refactor`, `docs` or `chore`.
 4. Stage only the files of the task (`git add <paths>`), never `git add -A` while untracked logs or temp files exist. Never `git add` `bron/pdfs/`, `.env*` or `data/raw/`.
 5. `git commit -m "<type>(<scope>): <imperative summary>"`. Run `make finish` (or `make check`) first; red stays red and is reported, not hidden.
-6. `git push -u origin HEAD`. Open a PR with `gh pr create --base main --title "<type>(<scope>): <title>" --body "## Summary…\n## Verification…"`; if `gh` is missing or unauthenticated, give the PR compare URL and the summary instead.
+6. `git push -u origin HEAD`. Open a PR with `gh pr create --base main --title "<type>(<scope>): <title>" --body "## Summary…\n## Verification…"`. In the same commit, or a follow-up on the same branch before the reviewer runs, update `docs/work/logs/YYYY-MM-DD.md` with that PR. If `gh` is missing or unauthenticated, give the PR compare URL and the summary instead.
 7. Cleanup after a merge: `git checkout main && git pull --ff-only origin main && git branch -d <old-branch>` and `git fetch --prune`. Same merged-branch delete as step 2 for any other local branch already contained in another branch.
 
 **Hard prohibitions — no permission turns these off:**

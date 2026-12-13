@@ -122,6 +122,7 @@ The public explanation is [docs/how-to/work.md](../../how-to/work.md). The enfor
 - 2026-12-13: opened. Describes the loop and how strict each step is.
 - 2026-12-13: slices 1–4 installed. The public page is `docs/how-to/work.md`.
 - 2026-12-13: PR #25 rejected. The review record must be a `docs/work/reviews/` path. Cleanup no longer switches the caller's branch. The header names this branch.
+- 2026-12-13: `docs/work/reviews/` stays. It is the full run (transcript, gate, decision). The spec only points at it, and the spec is deleted after the merge. Opening a PR updates `docs/work/logs/YYYY-MM-DD.md`. The Review block stores the repo-relative path of that review file.
 
 ## Review
 

@@ -31,9 +31,9 @@ There is no P4.
 1. A question that does not change the repo gets an answer. A typo, a dead link, or a one-line script fix is made and does not grow a spec.
 2. Any other change is written up in `docs/work/specs/<slug>.md` before code is edited. The spec says what is true now and what is left, and it is updated in the same turn as the plan or the code.
 3. The same outcome with a changed plan stays in that spec. A different outcome is a new spec, and the old one points at it.
-4. One finished spec is one branch and one pull request. A spec becomes several pull requests only when a slice can merge on its own. Commits on the branch are one per slice, not one per file.
+4. One finished spec is one branch and one pull request. A spec becomes several pull requests only when a slice can merge on its own. Commits on the branch are one per slice, not one per file. Opening the pull request also updates that day's `docs/work/logs/YYYY-MM-DD.md`: what shipped, the link, and what went wrong.
 5. The author does not merge. An independent reviewer reads the diff. The host runs `make check`. Both have to agree before the runner merges.
-6. A rejection is written back onto the spec as a short **Review** block (the pull request number, the verdict, and what blocks it) and pushed to the same branch. The full transcript stays in `docs/work/reviews/`, because that folder is what the runner reads and the spec is removed after the merge. The author continues on the same pull request.
+6. A rejection is written back onto the spec as a short **Review** block (the pull request number, the verdict, and what blocks it) and pushed to the same branch. `docs/work/reviews/` stays. The runner writes the full transcript, the host gate and the decision there, and it reads that file on the next run. The spec is removed after the merge, so it cannot be the only copy. The block on the spec points at the review file. The author continues on the same pull request.
 7. A merge deletes the remote branch. The local branch is deleted with `git branch -d` only when this checkout is not on it and git agrees it is merged. A refusal is shown. The checkout is not switched, and the delete is not forced.
 
 ## What is deliberately not automated
