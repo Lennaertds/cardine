@@ -619,10 +619,15 @@ SHARED_DIR="${HOME}/.dsh/shared"
 SHARED_MODELS="${SHARED_DIR}/models.patch.yml"
 mkdir -p "$SHARED_DIR"
 
-if bash "${LAB_DIR}/scripts/update-models-patch.sh"; then
+# 0 writes $SHARED_MODELS. 2 leaves it untouched and prints a host cp.
+bash "${LAB_DIR}/scripts/update-models-patch.sh" && models_rc=0 || models_rc=$?
+if [[ "$models_rc" -eq 0 ]]; then
     green "  ✓ $SHARED_MODELS regenerated from models.yml"
-else
+elif [[ "$models_rc" -eq 2 ]]; then
     yellow "  ~ $SHARED_MODELS was not written. Copy the temp file on the host, then restart dsh."
+else
+    echo "install-lab: update-models-patch failed (${models_rc})" >&2
+    exit "$models_rc"
 fi
 
 # The package.json beside the profile carries the lab as linked dependencies —
