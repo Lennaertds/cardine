@@ -31,6 +31,7 @@ Usage: cardine-lab <command> [options]
   speed [opts]        alias for doctor. Options: --quick --log <path>
   requirements       pre-flight: check every env requirement, with a fix per error (--dry-run to audit)
   which-model         rank and ping configured models, then recommend one
+  models update       regenerate ~/.dsh/shared/models.patch.yml from models.yml
   review <pr> [opts]  independent reviewer: inspect PR, approve or reject it.
                       Options: --dry-run (review only, never merge)
   version             version of this package
@@ -64,6 +65,19 @@ case "${1:-}" in
     ;;
   which-model)
     exec bash "${LAB_DIR}/cardine-which-model.sh"
+    ;;
+  models)
+    shift
+    case "${1:-}" in
+      update)
+        exec bash "${LAB_DIR}/scripts/update-models-patch.sh"
+        ;;
+      *)
+        echo "Usage: cardine-lab models update" >&2
+        echo "  update  regenerate ~/.dsh/shared/models.patch.yml from models.yml" >&2
+        exit 1
+        ;;
+    esac
     ;;
   review)
     shift

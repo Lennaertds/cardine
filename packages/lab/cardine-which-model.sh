@@ -93,8 +93,13 @@ merge_models() {
 # it to the shared patch (~/.dsh/shared/models.patch.yml) applied via --patch, so
 # a profile that follows ADR 0008 has no `- id: .../model` rows. Merge that
 # shared patch here too, or `make which-model` would list zero models.
+# Fallback: read directly from models.yml when the patch does not exist yet.
 SHARED_MODELS="$DSH_HOME_DIR/shared/models.patch.yml"
-[[ -f "$SHARED_MODELS" ]] && merge_models "$SHARED_MODELS"
+if [[ -f "$SHARED_MODELS" ]]; then
+  merge_models "$SHARED_MODELS"
+elif [[ -f "${LAB_DIR}/models.yml" ]]; then
+  merge_models "${LAB_DIR}/models.yml"
+fi
 
 merge_models "$PROFILE"
 if [[ -n "$SECONDARY" ]]; then

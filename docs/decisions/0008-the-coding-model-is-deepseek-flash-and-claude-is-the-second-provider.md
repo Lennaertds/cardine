@@ -1,6 +1,6 @@
 # 0008 — The coding model is deepseek-flash and Claude is the second provider
 
-- **Status:** accepted
+- **Status:** accepted. The daily model id now lives in [0023](0023-the-model-list-lives-in-models-yml.md). Claude remains the second provider.
 - **Date:** 2026-11-16
 - **Touches:** [llm.md](../product/llm.md), [totaalproduct.md](../product/totaalproduct.md), [PRODUCT.md](../product/PRODUCT.md), [BACKLOG.md](../work/BACKLOG.md). The `onderdeel-llm` spec was removed — the product doc suffices. Closes L2 and L3 from [0003](0003-the-agent-loop-is-upstream-deepseek-harness-pinned-as-a-dsh-profile-acp-without-fork.md). Applies to the API-key path; the subscription paths choose their own model ([0010](0010-the-meta-package-points-to-separate-packages-for-structure-and-three-zed-paths.md)).
 
