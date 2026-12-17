@@ -1,0 +1,41 @@
+# Models — source of truth for every profile via `install-lab.sh`.
+#
+# Edit this file to add or remove a model, then run:
+#   make lab-models
+# or:
+#   cardine-lab models update
+#
+# That regenerates ~/.dsh/shared/models.patch.yml from this file.
+# If you added a model manually in models.patch.yml that is not here,
+# the script preserves those extras (see install-lab.sh merge logic).
+
+provider: deepinfra
+baseURL: https://api.deepinfra.com/v1/openai
+api: openai-completions
+apiKeyEnv: DEEPSEEK_API_KEY
+defaultModel: deepseek-ai/DeepSeek-V4.1-Flash-1214
+
+models:
+  - id: deepseek-ai/DeepSeek-V4.1-Flash-1214
+    name: DeepSeek V4.1 Flash 1214 (DeepInfra)
+
+  - id: deepseek-ai/DeepSeek-V4.1-Flash-1017
+    name: DeepSeek V4.1 Flash 1017 (DeepInfra)
+
+  # Existing threads keep this id in modelSelection. Without this
+  # row pi-ai refuses with UNKNOWN_MODEL as soon as such a thread resumes.
+  - id: deepseek-ai/DeepSeek-V4-Flash
+    name: DeepSeek V4 Flash (DeepInfra)
+
+  - id: deepseek-ai/DeepSeek-V4-Flash-0731
+    name: DeepSeek V4 Flash 0731 (DeepInfra)
+
+  - id: deepseek-ai/DeepSeek-V3.2
+    name: DeepSeek V3.2 (DeepInfra)
+
+  # Backups for when the primary Flash is overloaded (own GPU pools).
+  - id: deepseek-ai/DeepSeek-V4-Pro
+    name: DeepSeek V4 Pro (DeepInfra)
+
+  - id: deepseek-ai/DeepSeek-R1-0528
+    name: DeepSeek R1 0528 (DeepInfra)

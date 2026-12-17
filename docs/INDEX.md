@@ -66,13 +66,14 @@
   - [0005 — The conversation stays the Zed and DSH session, without a repo spine](decisions/0005-the-conversation-remains-the-zed-and-dsh-session-without-repo-spine.md)
   - [0006 — The agent searches via jarvis; Zed search and LSP stay with the editor](decisions/0006-the-agent-searches-via-jarvis-as-mcp-zed-search-and-lsp-stay-with-the-editor.md)
   - [0007 — Workspace allowlist, shell under bwrap](decisions/0007-tool-approval-is-a-workspace-allowlist-and-the-shell-runs-under-bwrap.md)
-  - [0008 — The coding model is deepseek-flash, Claude is the second](decisions/0008-the-coding-model-is-deepseek-flash-and-claude-is-the-second-provider.md) — applies to the API-key path
+  - [0008 — The coding model is deepseek-flash, Claude is the second](decisions/0008-the-coding-model-is-deepseek-flash-and-claude-is-the-second-provider.md) — applies to the API-key path. The daily id is [0023](decisions/0023-the-model-list-lives-in-models-yml.md)
   - [0009 — The product is the free project structure and a guide to the agent paths](decisions/0009-the-product-is-the-free-project-structure-and-a-guide-to-the-agent-paths.md)
   - [0010 — The meta package points to separate packages and three Zed paths](decisions/0010-the-meta-package-points-to-separate-packages-for-structure-and-three-zed-paths.md)
   - [0011 — The stack follows decision docs and an approval against a catalogue](decisions/0011-the-stack-follows-decision-docs-and-an-approval-against-a-catalogue.md)
   - [0012 — First the personal stack on Arch Linux Hyprland](decisions/0012-the-next-completion-is-the-personal-stack-on-arch-linux-hyprland.md)
   - [0013 — Cardine is the public shop window and mirrors the structure](decisions/0013-cardine-is-the-public-shop-window-and-pulls-the-structure-from-agent-engineering.md)
   - [0022 — The turn-end make check closes stdin](decisions/0022-the-turn-end-make-check-closes-stdin.md)
+  - [0023 — The model list lives in models.yml](decisions/0023-the-model-list-lives-in-models-yml.md)
    
   Context docs (not ADRs, but background to decisions):
    - [packages-context.md](decisions/packages-context.md) — Why meta, lab, structure, and the research questions that preceded them

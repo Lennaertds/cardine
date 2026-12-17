@@ -47,6 +47,7 @@ Priority: the **bachelorproef** (four search layers I0–I3, tokens per solved t
 | — | [lab-and-structure-test-round](specs/lab-and-structure-test-round.md) | packages | Test and fix towards the next versions — prove it works first, extend only after that |
 | — | [agent-work](specs/agent-work.md) | harness | Work loop: spec before code, one PR per finished branch, rejection written back on the spec. P2. Installing in this change |
 | — | [check-closes-stdin](specs/check-closes-stdin.md) | packages | Turn-end `make check` closes stdin so a gate that reads `-` cannot hang the turn for 120s. P1. |
+| — | [models-yml](specs/models-yml.md) | packages | One model list in `packages/lab/models.yml`. `make lab-models` regenerates the shared patch. P2. |
 
 ## Later
 

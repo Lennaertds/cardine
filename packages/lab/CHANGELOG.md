@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Added
+- **The model list lives in `models.yml`.** `make lab-models` and `cardine-lab models update` regenerate `~/.dsh/shared/models.patch.yml`. The default id is `deepseek-ai/DeepSeek-V4.1-Flash-1214`. A read-only patch is written under `/tmp` with the host `cp`.
 - **A rejection is written back onto the spec.** `cardine-review-pr.sh`
   appends a Review block to each spec in the PR diff and pushes that commit.
   It does not rewrite the rest of the spec.

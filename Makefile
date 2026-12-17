@@ -36,7 +36,7 @@ PORTS :=
 	    doctor which-model \
 	    bench perf-check deps-audit polyglot-check radar-check radar-reminder \
 	    digest-check digest-reminder digest-fetch digest-propose digest-week native-bindings-strict \
-	    install-lab move move-fix env-status index jarvis-check sandbox-check sandbox-secrets secrets-check review-auto-check \
+	    install-lab lab-models move move-fix env-status index jarvis-check sandbox-check sandbox-secrets secrets-check review-auto-check \
 	    test-kit trio next-ids mindmap bootstrap bootstrap-remove new tag-kit digest-day \
 	    digest-triage digest-promote digest-place digest-verify install-digest-timers sync-kit
 
@@ -395,6 +395,9 @@ jarvis-check: ## controles: stale Jarvis-locks en of de huidige repo geïndexeer
 
 install-lab: ## set up the lab environment on a fresh Arch Linux Hyprland machine; a second project: make install-lab A="--profile bp --name Bachelorproef"
 	@bash packages/lab/install-lab.sh $(A)
+
+lab-models: ## regenerate ~/.dsh/shared/models.patch.yml from packages/lab/models.yml
+	@bash packages/lab/scripts/update-models-patch.sh
 
 move: ## this repo moved: which profile paths and tools are stale? (dry run)
 	@bash packages/lab/cardine-move.sh
