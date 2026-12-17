@@ -872,7 +872,7 @@ A command you cannot run is not a defect. Do not claim a name is missing unless 
 
 Evidence is three lines. One line is: gate: not run
 One line is this exact token: ${token}
-One line is a path that appears in the diff, such as packages/lab/llm-gateway-daemon
+One line is a full file path copied from a diff --git line, including the filename. A directory is not enough. Example: packages/lab/cardine-slice-check/index.js
 The token is in this message on purpose. Copying it binds the answer to this run. It is not a secret and not a finding.
 
 PR number: and Base branch: below are the real task fields. If the diff shows no defect, Findings is the word none and the last line is APPROVED.
@@ -897,7 +897,10 @@ EOF
 build_auto_prompt() {
     local pr="$1" task="$2"
     local diff_output fence
-    diff_output="$(gh pr diff "$pr" 2>/dev/null)" || die "cannot read the diff of PR #$pr (gh pr diff)"
+    # A deleted log can contain terminal escapes. gh then exits 1 unless
+    # they are allowed. Strip them so the prompt stays plain text.
+    diff_output="$(gh pr diff "$pr" --allow-escape-sequences 2>/dev/null | sed 's/\x1b\[[0-9;]*[[:alpha:]]//g')" \
+        || die "cannot read the diff of PR #$pr (gh pr diff)"
     [[ "$diff_output" == *"diff --git "* ]] || die "PR #$pr diff has no files"
     fence="$(md_fence "$diff_output")"
     printf '%s\n\n## PR diff\n\n%s\n%s\n%s\n' "$task" "$fence" "$diff_output" "$fence"
