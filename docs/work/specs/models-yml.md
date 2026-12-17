@@ -39,14 +39,15 @@ Add a model by editing one file. `packages/lab/models.yml` is the list, and `mak
 - [x] `make check` green
 
 
+
 <!-- cardine-review-start -->
 ## Review
 
 - **PR:** #29
 - **Verdict:** REJECTED
-- **Transcript:** docs/work/reviews/2026-12-17T09-47-52Z-pr29.md
+- **Transcript:** docs/work/reviews/2026-12-17T09-48-47Z-pr29.md
 - **Blocking:**
 
 ## Findings
-- `packages/lab/install-lab.sh` line 615: the script prints `green "  ✓ $SHARED_MODELS regenerated from models.yml"` whenever `update-models-patch.sh` exits 0, but the Python script exits 2 (not 0) on a read-only target, so the `else` branch is unreachable for the cage case and the success message is only printed when the file was actually written. The `yellow` fallback message is dead code, and the install never reports the host-copy step it claims to handle.
+- `packages/lab/scripts/update-models-patch.py` line 60: `read_existing_patch` hardcodes `~/.dsh/shared/models.patch.yml` and ignores the `output_path` argument, so when the script is invoked with a custom output path (as the usage line `[<output_path>]` advertises), manual extras are read from the wrong file and the preservation logic silently operates on the default location instead of the target being written.
 <!-- cardine-review-end -->
