@@ -12,6 +12,7 @@
   Prune runs after. A refusal is printed. `-D` is not used.
 
 ### Fixed
+- **The turn-end `make check` closes stdin.** The review gate greps `-` when it has no event file. An open pipe never ends, so the turn waited 120s for the abort. stdin is `/dev/null` and stdout is discarded. The tail still comes from stderr.
 - **A failed command keeps its own error.** dsh treats stderr containing
   `bwrap: ` as a dead runner and drops the output. Status lines from
   `cardine-bwrap` now start with `cardine-cage:`, so a red `git` or `make`

@@ -267,10 +267,14 @@ function run(cwd, signal) {
     };
     let child;
     try {
+      // stdin is /dev/null. The review gate greps "-" when it has no event
+      // file; an open pipe never reaches EOF and the check sits until the
+      // 120s abort. stdout is discarded; the tail comes from stderr.
       child = spawn("make", ["check"], {
         cwd,
         signal,
         env: { ...process.env, PATH: process.env.PATH },
+        stdio: ["ignore", "ignore", "pipe"],
       });
     } catch (error) {
       const aborted = signal.aborted;
