@@ -146,7 +146,7 @@ The original path, for when the daemon is not running or a human review is wante
    `tmp/review/pr<n>.transcript`.
 3. When the file lands, `start` runs the gate (`cardine-review-gate.sh` with
    tool-call counting) and `review-decision.sh`, writes **Gate** and **Decision**
-   blocks into `docs/work/reviews/<ts>-pr<n>.md`, and acts.
+   blocks into `tmp/review/pr<n>.run.md` (not committed), and acts.
 4–8. Same gate, decision, merge, cleanup as path A.
 
 ### Common to both paths

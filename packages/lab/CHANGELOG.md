@@ -13,6 +13,7 @@
   Prune runs after. A refusal is printed. `-D` is not used.
 
 ### Fixed
+- **A review run is not left untracked in the repo.** The transcript, the gate and the decision go to `tmp/review/pr<n>.run.md`. The spec keeps the short rejection. After a merge the runner removes that spec and marks the log line merged.
 - **The automated review can read a diff that contains terminal escapes.** `gh pr diff` exits 1 on those unless they are allowed. They are stripped before the prompt. Evidence has to cite a full file path from the diff.
 - **The turn-end `make check` closes stdin.** The review gate greps `-` when it has no event file. An open pipe never ends, so the turn waited 120s for the abort. stdin is `/dev/null` and stdout is discarded. The tail still comes from stderr.
 - **A failed command keeps its own error.** dsh treats stderr containing

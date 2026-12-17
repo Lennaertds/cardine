@@ -39,7 +39,7 @@
 - Do not write chain-of-thought, session transcripts, or working notes into the repo, including `docs/work/specs/`.
 - Do not call `mcp__jarvis__indexRepo` (breaks in the bwrap sandbox and leaves stale `.lock` files); if the index is missing, ask the user to run `make index`.
 - **`bron/pdfs/` is not in git** (166 MB, see [bron/pdfs/README.md](bron/pdfs/README.md)). Never `git add` that folder.
-- **Dirty files (untracked or unstaged changes) that don't belong to the current work must be cleaned up or committed on their own branch and PR.** Before starting any task, run `git status`. For every untracked file or unstaged change, decide: (a) it belongs to real work → commit it (on its own branch if unrelated to this task); (b) it is a temp/log file → `.gitignore` or delete; (c) it is a review transcript → it belongs in git (see review workflow). Never leave stale dirty files behind — they cause noise in diffs, confuse reviewers, and risk being committed accidentally. The workflow under [Git](#git) handles this: step 2 deletes merged branches, and step 4 stages only task files — but the agent must also check whether existing dirty files predate this task and handle them before editing.
+- **Dirty files (untracked or unstaged changes) that don't belong to the current work must be cleaned up or committed on their own branch and PR.** Before starting any task, run `git status`. For every untracked file or unstaged change, decide: (a) it belongs to real work → commit it (on its own branch if unrelated to this task); (b) it is a temp/log file, including a review run under `tmp/review/`, → leave it or delete it. Do not commit it. Never leave stale dirty files behind — they cause noise in diffs, confuse reviewers, and risk being committed accidentally. The workflow under [Git](#git) handles this: step 2 deletes merged branches, and step 4 stages only task files — but the agent must also check whether existing dirty files predate this task and handle them before editing.
 
 ## Work
 
@@ -48,8 +48,8 @@ A question that does not change the repo gets an answer and no spec. A typo, a d
 - Same outcome, changed plan: edit the open spec. A different outcome: a new spec, and the old one points at it.
 - Update the spec in the same turn as the plan or the code. Status, and what is left. One line under **Changed** when the goal moves.
 - One spec, one branch, one PR. Several PRs only when a slice can merge on its own. Several commits on the branch are fine: one per slice, not per file.
-- The agent does not merge. The reviewer does. A rejection is a **Review** block on the spec and more commits on the same PR. The full run stays in `docs/work/reviews/`: that file is the transcript, the gate and the decision, and the spec is deleted after the merge. The block on the spec only points at it.
-- Opening a PR updates today's `docs/work/logs/YYYY-MM-DD.md` (create it from `_template.md` if it is missing): what landed, the PR link, and what went wrong. One day, one file.
+- The agent does not merge. The reviewer does. A rejection is a **Review** block on the spec (the verdict and what blocks it) and more commits on the same PR. The full run stays in `tmp/review/`, which git ignores, so it cannot sit untracked under `docs/`. The spec is the working record: status and what changed. It is removed when the pull request merges, and that same step marks the day's log line merged. A decision file is written in the pull request only when the change is a decision, and it stays.
+- Opening a PR updates today's `docs/work/logs/YYYY-MM-DD.md` (create it from `_template.md` if it is missing): what landed, the PR link, and what went wrong. One day, one file. Say `open as` until the merge; the runner changes that to `merged as`.
 
 ## Git
 
@@ -80,7 +80,7 @@ Default: the agent **reads** git (`status`, `log`, `diff`, `fetch`, `branch`) an
 
 **Hard prohibitions — no permission turns these off:**
 
-- **NEVER** commit directly to `main` or `master`, and never `git push origin main`.
+- **NEVER** commit directly to `main` or `master`, and never `git push origin main`. The one exception is the reviewer runner, after a decision of `merge real`: it may push one commit that only deletes the specs from that pull request and marks that pull request's log line `merged as`.
 - **NEVER** `git push --force` / `-f` on a shared branch. `--force-with-lease` only on your own unmerged feature branch after a rebase.
 - **NEVER** `git branch -D` (unmerged) without an explicit yes from the user.
 - **Never merge your own PR.** The only merge path is a reviewer run below whose Decision block says `merge real`; any other merge — including one you make by hand because "the gate looks green" — is a human's.
@@ -113,7 +113,7 @@ For when the daemon is not running or a human review is wanted.
 
 ### Common to both paths
 
-- Every run writes its transcript to `docs/work/reviews/<timestamp>-pr<n>.md`; `cardine-review-gate.sh` appends a **Gate** block (tool-call count or auto-mode validation, `make check` on the host), and the runner appends a **Decision** block with the action it took.
+- Every run writes its transcript to `tmp/review/pr<n>.run.md` (gitignored). `cardine-review-gate.sh` appends a **Gate** block (tool-call count or auto-mode validation, `make check` on the host), and the runner appends a **Decision** block with the action it took. The spec gets the short rejection, not this file.
 - The host gate (`make check`) runs independently of the reviewer and always blocks a merge when red. Read the Decision block, not the STATUS line.
 - Prefer `--dry-run` while a PR is still being discussed.
 
