@@ -74,3 +74,118 @@ icm's invariants include guardrails ("don't over-structure", "know where ICM los
 - Point 6 → short-term bridge: factory/product in profielen.md
 - Points 1, 3, 7 → not in bridge yet, add to medium/long term
 - Point 8 → short-term bridge: explicit rules per profile
+
+
+## Cardine
+
+
+Waarom venv wordt genaaid door cardine?
+
+
+Welke mappen open zetten voor cardine?
+
+Hoe mappen en toegang bepalen per repo?
+
+
+Toegang tot alles onder Documenten vrijgeven voor read en write enkel in repo of met toestemming.
+
+
+Specialised agents with specific tasks and folders
+
+Frontend agent, ml agent, ….
+
+
+Procesflow van pipeline of applicatie
+
+Genummerd in totaal of per onderdeel 
+
+Documentatie maken die dit bijhoud, maar is dot haalbaar als constant aanpassen? Of andere manier voor bijhouden en dan om de zoveel tijd in documentatie doorbrengen voor weergave?
+
+
+In code bestanden zelf uitleg zetten over hoe functies van andere code bestanden in elkaar zitten zodat niet helemaal moet lezen en meteen duidelijk + meteen leesbaar voor programmeur.
+
+
+Manier om code te structureren vastleggen begin project.
+
+
+Manier om context beter te noteren, one source of truth.
+
+
+Manier om al dit EFFICIENT en EFFECTIEF te gebruiken dus zonder overmatig token verbruik ok slechte kwaliteit output en model in de war brengen.
+
+
+Is manier van structuur voor AGENT anders dan voor mens?
+
+
+Expliciete regels voor security enzovoort in sjablonen
+
+
+Er een gewoonte van maken dat bij nieuwe feature of grote aanpassing eerst plan opgesteld wordt en documentatie voorbereid wordt zodat user kan controleren en agent zich daar aan moet houden en geen random aanpassingen of oplossingen kan gebruiken.
+
+
+Prompt engineering door prompts op te slaan en advies bij te zetten? Prompt template had ik al vermeld.
+
+
+Alle dependencies nagaan.
+
++ runnen in containers ipv op systeem?
+
+
+Lose the grammar
+
+I don’t need full sentences and fully correct grammar to understand most documentation and maybe agents are the same
+
+Use diagrams
+
+
+Full professional way of pushing code
+
+
+Full professional way of using big cloud services or infrastructures in a safe way
+
+
+Full professional way of making documentation
+
+
+Having documentation templates
+
+
+Per type project of framework template hebben
+
+
+Docker templates?
+
+
+Talen, frameworks, softwares, services, …. oplijsten om user alle keuzes te tonen per type project
+
+(Agent laten uitleggen aan user)
+
+
+Onderscheid tussen documenten voor user of agent?
+
+
+Veelvoorkomende optimalisaties oplijsten zodat agent die sneller implementeert of voorstelt?
+
+
+Agents.md aanpassen zodat die sneller vragen stelt of zaken voorstelt?
+
+
+Hoe agents laten samenwerken? als ze elkaar kunnen zien? Communicatie? Agent per laag of per folder of per ..?
+
+
+Agent npm package upgrade laten voorstellen?
+
+
+Hoe zorg je dat een npm package populariteit krijgt?
+
+
+MCP tegenover API voor tools
+
+
+MCP templates opstellen?
+
+
+ACP?
+
+
+andere …CPs ?
