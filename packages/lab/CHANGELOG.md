@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Added
+- **`which-model` shows a coding score.** It reads the Artificial Analysis Coding Agent Index from the public leaderboard and prints `code N` beside speed and price. Models with no row stay `code —`. The daily driver is still the fast cheap one.
 - **The model list lives in `models.yml`.** `make lab-models` and `cardine-lab models update` regenerate `~/.dsh/shared/models.patch.yml`. The default id is `deepseek-ai/DeepSeek-V4.1-Flash-1214`. A read-only patch is written under `/tmp` with the host `cp`.
 - **A rejection is written back onto the spec.** `cardine-review-pr.sh`
   appends a Review block to each spec in the PR diff and pushes that commit.

@@ -3,7 +3,8 @@
 #
 # Measures response time for every model in the active profiles
 # (ACP primary, repo-specific secondary) and combines with live pricing
-# from the DeepInfra API. Ranks by speed and price, ends with one recommendation and skips stale models.
+# from the DeepInfra API and the Artificial Analysis Coding Agent Index.
+# Ranks by that coding score, then speed and price. Skips stale models.
 #
 # Usage:
 #   bash packages/lab/cardine-which-model.sh
@@ -69,6 +70,21 @@ if [[ -z "$pricing_json" ]]; then
   exit 1
 fi
 echo -e "${GREEN}done${NC}"
+
+# Coding Agent Index from the public leaderboard page. The free models API
+# leaves the coding index null, and the coding-agents API is a paid tier.
+# A failed fetch does not hide speed and price.
+echo -ne "  Fetching coding scores... "
+coding_html="$(mktemp)"
+coding_json='{}'
+if curl -fsS -m 25 -A 'cardine-which-model' -o "$coding_html" \
+  'https://artificialanalysis.ai/agents/coding-agents' 2>/dev/null; then
+  coding_json="$(python3 "$RENDERER" --coding-json "$coding_html" 2>/dev/null || echo '{}')"
+  echo -e "${GREEN}done${NC}"
+else
+  echo -e "${YELLOW}unavailable${NC}"
+fi
+rm -f "$coding_html"
 
 # ── Extract models from profiles ──────────────────────────────────
 MODEL_IDS=()
@@ -163,5 +179,5 @@ print(json.dumps({'ids': ids, 'names': names}))
 # ── Render results ─────────────────────────────────────────────────
 echo ""
 echo -ne "  Rendering... "
-python3 "$RENDERER" "$pricing_json" "$TIMINGS_JSON" "$model_json"
+python3 "$RENDERER" "$pricing_json" "$TIMINGS_JSON" "$model_json" "$coding_json"
 echo -e "${GREEN}done${NC}"
