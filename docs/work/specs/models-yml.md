@@ -40,12 +40,13 @@ Add a model by editing one file. `packages/lab/models.yml` is the list, and `mak
 
 
 
+
 <!-- cardine-review-start -->
 ## Review
 
 - **PR:** #29
 - **Verdict:** REJECTED
-- **Transcript:** docs/work/reviews/2026-12-17T09-48-47Z-pr29.md
+- **Transcript:** docs/work/reviews/2026-12-17T09-49-34Z-pr29.md
 - **Blocking:**
 
 ## Findings
