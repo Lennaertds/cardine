@@ -72,6 +72,7 @@
   - [0011 — The stack follows decision docs and an approval against a catalogue](decisions/0011-the-stack-follows-decision-docs-and-an-approval-against-a-catalogue.md)
   - [0012 — First the personal stack on Arch Linux Hyprland](decisions/0012-the-next-completion-is-the-personal-stack-on-arch-linux-hyprland.md)
   - [0013 — Cardine is the public shop window and mirrors the structure](decisions/0013-cardine-is-the-public-shop-window-and-pulls-the-structure-from-agent-engineering.md)
+  - [0022 — The turn-end make check closes stdin](decisions/0022-the-turn-end-make-check-closes-stdin.md)
    
   Context docs (not ADRs, but background to decisions):
    - [packages-context.md](decisions/packages-context.md) — Why meta, lab, structure, and the research questions that preceded them
