@@ -6,20 +6,24 @@ WORKHORSE (fast & cheap, for daily work) or a DEEP THINKER (reasoning-heavy, for
 hard problems), drops models that stall, and prints a short conclusion.
 
 Classification, most-specific first:
-  1. curated map for the DeepSeek line (cross-checked 2026-11-28 against
-     artificialanalysis.ai/agents/coding-agents). Most of the DeepSeek range
-     (Flash, V3.x) are workhorses even though DeepInfra tags several as
-     "reasoning"; only the heavy R1 and V4-Pro variants are deep thinkers.
+  1. curated map for the DeepSeek line. Flash and V3.x are workhorses even
+     though DeepInfra tags several as "reasoning"; only R1 and V4-Pro are
+     deep thinkers.
   2. for any other model, the DeepInfra "reasoning" metadata tag -> deep thinker.
   3. otherwise (no tag) -> workhorse.
+
+Coding score: the public Artificial Analysis coding-agents page embeds
+indexScore (0-1) per agent and model. The free models API leaves the coding
+index null, and the coding-agents API is a paid tier. We read the page.
 """
-import json, sys
+import json, re, sys
 
 DS_WORKHORSE = {
     'deepseek-ai/DeepSeek-V3', 'deepseek-ai/DeepSeek-V3.1', 'deepseek-ai/DeepSeek-V3.2',
     'deepseek-ai/DeepSeek-V4-Flash', 'deepseek-ai/DeepSeek-V4-Flash-0731',
     'deepseek-ai/DeepSeek-V4-Flash-Vision-Exp',
     'deepseek-ai/DeepSeek-V4.1-Flash', 'deepseek-ai/DeepSeek-V4.1-Flash-1017',
+    'deepseek-ai/DeepSeek-V4.1-Flash-1214',
 }
 DS_THINKER = {
     'deepseek-ai/DeepSeek-R1', 'deepseek-ai/DeepSeek-R1-0528',
@@ -37,6 +41,48 @@ CANDIDATES = [
 
 OK = 'ok'
 FAST = 5000  # ms; slower than this on a tiny ping means unhealthy/stale
+
+
+def name_key(text):
+    """Letters and digits only, so 'V4.1 Flash 1214' matches the id tail."""
+    text = re.sub(r'(?i)^deepseek[- ]', '', text)
+    return re.sub(r'[^a-z0-9]', '', text.lower())
+
+
+def parse_coding_scores(html):
+    """Map a normalized model name to its Coding Agent Index (0-100).
+
+    Prefer the DeepSeek Harness row when several agents measured the same
+    model. indexScore is the equal-weight mean of the index benchmarks.
+    """
+    start = html.find('agentSlug')
+    blob = html[start:] if start >= 0 else html
+    found = {}
+    for part in blob.split('{\\"id\\":')[1:]:
+        part = part.replace('\\"', '"')
+        name = re.search(r'shortName":"([^"]+)', part)
+        agent = re.search(r'agentName":"([^"]+)', part)
+        score = re.search(r'indexScore":([0-9.]+)', part)
+        if not name or not score:
+            continue
+        key = name_key(name.group(1))
+        row = {
+            'score': round(float(score.group(1)) * 100),
+            'agent': agent.group(1) if agent else '',
+            'label': name.group(1),
+        }
+        prev = found.get(key)
+        if prev is None or (row['agent'] == 'DeepSeek Harness' and prev['agent'] != 'DeepSeek Harness'):
+            found[key] = row
+        elif prev['agent'] != 'DeepSeek Harness' and row['score'] > prev['score']:
+            found[key] = row
+    return found
+
+
+def coding_for(mid, scores):
+    if not scores:
+        return None
+    return scores.get(name_key(mid.split('/')[-1]))
 
 
 def classify(mid, tags):
@@ -83,6 +129,7 @@ def main():
     pricing_data = json.loads(sys.argv[1])
     timings_list = json.loads(sys.argv[2])
     model_info = json.loads(sys.argv[3])
+    coding = json.loads(sys.argv[4]) if len(sys.argv) > 4 and sys.argv[4] else {}
 
     pricing = {}
     for m in pricing_data.get('data', []):
@@ -107,6 +154,7 @@ def main():
             continue
         p = pricing.get(mid, {'input': 0, 'output': 0, 'cache': 0, 'context': 0, 'tags': []})
         t = timing_map.get(mid, {'total_ms': 99999, 'ttft_ms': 99999, 'status': 'unknown'})
+        code = coding_for(mid, coding)
         results.append({
             'id': mid, 'disp': display(mid, names[i] if i < len(names) else ''),
             'kind': classify(mid, p['tags']),
@@ -115,15 +163,19 @@ def main():
             'context': p['context'],
             'total_ms': t['total_ms'], 'ttft_ms': t['ttft_ms'],
             'status': t['status'],
+            'code': None if code is None else code['score'],
+            'code_agent': '' if code is None else code['agent'],
         })
 
     for r in results:
         r['skip'] = not (r['status'] == OK and r['total_ms'] <= FAST)
 
-    wh = sorted((r for r in results if r['kind'] == 'workhorse' and not r['skip']),
-                key=lambda r: (r['ttft_ms'], r['input']))
-    th = sorted((r for r in results if r['kind'] == 'thinker' and not r['skip']),
-                key=lambda r: (r['ttft_ms'], r['input']))
+    def by_code(r):
+        # A missing score sorts last. Speed and price break the remaining ties.
+        return (r['code'] is None, -(r['code'] or 0), r['ttft_ms'], r['input'])
+
+    wh = sorted((r for r in results if r['kind'] == 'workhorse' and not r['skip']), key=by_code)
+    th = sorted((r for r in results if r['kind'] == 'thinker' and not r['skip']), key=by_code)
     skipped = [r for r in results if r['skip']]
 
     fast_ok = [r for r in results if r['status'] == OK and r['total_ms'] <= FAST]
@@ -143,7 +195,8 @@ def main():
         print(f"  \033[1m{emoji} {title}\033[0m")
         for r in items:
             nm = short(r)
-            print(f"  \033[32m\u2713\033[0m {nm:<24} {r['total_ms']}ms \u00b7 "
+            code = f"code {r['code']}" if r['code'] is not None else 'code —'
+            print(f"  \033[32m\u2713\033[0m {nm:<24} {r['total_ms']}ms \u00b7 {code} \u00b7 "
                   f"${r['input']:.3f}/1M in \u00b7 ${r['output']:.3f}/1M out \u00b7 {ctxfmt(r)} ctx")
         print()
 
@@ -158,10 +211,15 @@ def main():
 
     print('  ' + '\u2500' * 58)
     print("  \033[1mConclusion\033[0m")
+    scored = [r for r in results if r['code'] is not None and not r['skip']]
+    if scored:
+        best = max(scored, key=lambda r: r['code'])
+        print(f"  \U0001f9e0 Best coding score: {best['disp']}  "
+              f"({best['code']} \u00b7 {best['code_agent']} \u00b7 Artificial Analysis)")
     if wh:
-        b = wh[0]
-        print(f"  \u2705 Daily driver:  {b['disp']}  "
-              f"({b['total_ms']}ms \u00b7 ${b['input']:.3f}/1M in \u00b7 {ctxfmt(b)} ctx)")
+        daily = min(wh, key=lambda r: (r['ttft_ms'], r['input']))
+        print(f"  \u2705 Daily driver:  {daily['disp']}  "
+              f"({daily['total_ms']}ms \u00b7 ${daily['input']:.3f}/1M in \u00b7 {ctxfmt(daily)} ctx)")
     else:
         print("  \u26a0\ufe0f  No fast workhorse is healthy right now.")
     if th:
@@ -187,5 +245,31 @@ def main():
     print("  \U0001f511 To switch: update the default model in the DSH profile, then restart.")
 
 
+def self_test():
+    html = (
+        'agentSlug'
+        '{\\"id\\":\\"a\\",\\"agentName\\":\\"Other\\",\\"model\\":{\\"release\\":{\\"shortName\\":\\"DeepSeek V4.1 Flash 1214\\"}}'
+        ',\\"indexScore\\":0.10}'
+        '{\\"id\\":\\"b\\",\\"agentName\\":\\"DeepSeek Harness\\",\\"model\\":{\\"release\\":{\\"shortName\\":\\"DeepSeek V4.1 Flash 1214\\"}}'
+        ',\\"indexScore\\":0.49}'
+        '{\\"id\\":\\"c\\",\\"agentName\\":\\"DeepSeek Harness\\",\\"model\\":{\\"release\\":{\\"shortName\\":\\"DeepSeek V4.1 Flash 1017\\"}}'
+        ',\\"indexScore\\":0.37}'
+    )
+    scores = parse_coding_scores(html)
+    got = coding_for('deepseek-ai/DeepSeek-V4.1-Flash-1214', scores)
+    assert got and got['score'] == 49 and got['agent'] == 'DeepSeek Harness', got
+    older = coding_for('deepseek-ai/DeepSeek-V4.1-Flash-1017', scores)
+    assert older and older['score'] == 37, older
+    assert coding_for('deepseek-ai/DeepSeek-V4-Flash-0731', scores) is None
+    assert classify('deepseek-ai/DeepSeek-V4.1-Flash-1214', ['reasoning']) == 'workhorse'
+    print('cardine-which-model-render: self-test green')
+
+
 if __name__ == '__main__':
-    main()
+    if len(sys.argv) > 1 and sys.argv[1] == '--self-test':
+        self_test()
+    elif len(sys.argv) > 2 and sys.argv[1] == '--coding-json':
+        from pathlib import Path
+        print(json.dumps(parse_coding_scores(Path(sys.argv[2]).read_text(encoding='utf-8', errors='replace'))))
+    else:
+        main()
