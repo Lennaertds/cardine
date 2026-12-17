@@ -37,3 +37,17 @@ Add a model by editing one file. `packages/lab/models.yml` is the list, and `mak
 - [x] The default id in `models.yml` is `deepseek-ai/DeepSeek-V4.1-Flash-1214`
 - [x] `install-lab.sh` no longer inlines the model list
 - [x] `make check` green
+
+<!-- cardine-review-start -->
+## Review
+
+- **PR:** #29
+- **Verdict:** REJECTED
+- **Transcript:** docs/work/reviews/2026-12-17T09-46-49Z-pr29.md
+- **Blocking:**
+
+## Findings
+- `packages/lab/scripts/update-models-patch.py` line 30: `read_existing_patch` calls `ef.seek(0)` and `ef.tell()` on a file opened in text mode for iteration, then re-reads with `ef.readline()` after `ef.tell()` — mixing iteration and `tell()`/`seek()` on a text-mode file raises `OSError: telling position disabled by next() call` in CPython, so the preservation of manual extras fails on any existing patch. The `except OSError` swallows it, so manual extras are silently dropped instead of preserved as the docstring and `models.yml` comment promise.
+- `packages/lab/scripts/update-models-patch.py` line 30: the `except OSError` around the whole read is documented as "Read-only cage: can't read ~/.dsh", but it also catches the `tell()`/`seek()` failure above and any parse error, so a real read failure and a logic bug are indistinguishable and both silently yield "no extras".
+- `packages/lab/install-lab.sh` line 615: the script now unconditionally prints `green "  ✓ $SHARED_MODELS regenerated from models.yml"` after calling `update-models-patch.sh`, but the Python script exits 0 after writing to `/tmp` when the target is read-only (cage), so the install reports the patch as regenerated at `$SHARED_MODELS` when it was not written there.
+<!-- cardine-review-end -->
