@@ -36,14 +36,13 @@ def extras_from_lines(lines, repo_ids):
     return existing_ids, existing_names
 
 
-def read_existing_patch(repo_ids):
-    """Read existing patch, return set of model IDs and dict of names not in repo_ids."""
-    existing_patch = os.path.expanduser("~/.dsh/shared/models.patch.yml")
+def read_existing_patch(repo_ids, patch_path):
+    """Read the patch we are about to replace. Names come back only for ids not in repo_ids."""
     try:
-        with open(existing_patch) as ef:
+        with open(patch_path) as ef:
             lines = ef.readlines()
     except OSError:
-        # Read-only cage: can't read ~/.dsh, skip preservation
+        # Missing or read-only: nothing to preserve.
         return set(), {}
     return extras_from_lines(lines, repo_ids)
 
@@ -116,7 +115,8 @@ def main():
     models = data.get("models", [])
     repo_ids = {m["id"] for m in models}
 
-    existing_ids, existing_names = read_existing_patch(repo_ids)
+    patch_path = output_path or os.path.expanduser("~/.dsh/shared/models.patch.yml")
+    existing_ids, existing_names = read_existing_patch(repo_ids, patch_path)
     output, repo_count, manual_count, default_model = build_patch(
         models_yml, repo_ids, existing_ids, existing_names
     )
