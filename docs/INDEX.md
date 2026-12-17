@@ -74,6 +74,7 @@
   - [0013 — Cardine is the public shop window and mirrors the structure](decisions/0013-cardine-is-the-public-shop-window-and-pulls-the-structure-from-agent-engineering.md)
   - [0022 — The turn-end make check closes stdin](decisions/0022-the-turn-end-make-check-closes-stdin.md)
   - [0023 — The model list lives in models.yml](decisions/0023-the-model-list-lives-in-models-yml.md)
+  - [0024 — The review transcript is not a repo file](decisions/0024-the-review-transcript-is-not-a-repo-file.md)
    
   Context docs (not ADRs, but background to decisions):
    - [packages-context.md](decisions/packages-context.md) — Why meta, lab, structure, and the research questions that preceded them

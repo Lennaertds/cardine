@@ -49,6 +49,7 @@ Priority: the **bachelorproef** (four search layers I0–I3, tokens per solved t
 | — | [check-closes-stdin](specs/check-closes-stdin.md) | packages | Turn-end `make check` closes stdin so a gate that reads `-` cannot hang the turn for 120s. P1. |
 | — | [models-yml](specs/models-yml.md) | packages | One model list in `packages/lab/models.yml`. `make lab-models` regenerates the shared patch. P2. |
 | — | [keep-review-runs](specs/keep-review-runs.md) | docs | Commit the review runs left untracked, and let the reviewer read a diff that contains terminal escapes. P3. |
+| — | [review-stays-out-of-git](specs/review-stays-out-of-git.md) | harness | A review run goes to `tmp/review/`. The spec keeps the short rejection and is removed when the pull request merges. P1. |
 
 ## Later
 
