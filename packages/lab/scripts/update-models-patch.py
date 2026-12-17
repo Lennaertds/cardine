@@ -19,35 +19,33 @@ except ImportError:
     sys.exit(1)
 
 
-def read_existing_patch(repo_ids):
-    """Read existing patch, return set of model IDs and dict of names not in repo_ids."""
+def extras_from_lines(lines, repo_ids):
+    """Ids in the patch, and names for ids that are not in the repo list."""
     existing_ids = set()
     existing_names = {}
-    existing_patch = os.path.expanduser("~/.dsh/shared/models.patch.yml")
-    if not os.path.exists(existing_patch):
-        return existing_ids, existing_names
+    for i, line in enumerate(lines):
+        m = re.match(r"^\s+- id: (\S+)\s*$", line)
+        if not m:
+            continue
+        eid = m.group(1)
+        existing_ids.add(eid)
+        if eid in repo_ids or i + 1 >= len(lines):
+            continue
+        nm = re.match(r'^\s+name: "?(.+?)"?\s*$', lines[i + 1])
+        existing_names[eid] = nm.group(1) if nm else eid
+    return existing_ids, existing_names
 
+
+def read_existing_patch(repo_ids):
+    """Read existing patch, return set of model IDs and dict of names not in repo_ids."""
+    existing_patch = os.path.expanduser("~/.dsh/shared/models.patch.yml")
     try:
         with open(existing_patch) as ef:
-            for line in ef:
-                m = re.match(r"^\s+- id: (.+)$", line)
-                if m:
-                    existing_ids.add(m.group(1))
-            ef.seek(0)
-            for line in ef:
-                m = re.match(r"^\s+- id: (.+)$", line)
-                if m and m.group(1) not in repo_ids:
-                    eid = m.group(1)
-                    pos = ef.tell()
-                    nline = ef.readline()
-                    nm = re.match(r'^\s+name: "?(.+?)"?$', nline)
-                    existing_names[eid] = nm.group(1) if nm else eid
-                    ef.seek(pos)
+            lines = ef.readlines()
     except OSError:
         # Read-only cage: can't read ~/.dsh, skip preservation
-        pass
-
-    return existing_ids, existing_names
+        return set(), {}
+    return extras_from_lines(lines, repo_ids)
 
 
 def build_patch(models_yml_path, repo_ids, existing_ids, existing_names):
@@ -138,7 +136,7 @@ def main():
             # Also print the output so it can be piped
             print("\n--- generated patch ---")
             print(output)
-            sys.exit(0)
+            sys.exit(2)
 
         print(f"\u2713 {output_path} regenerated from models.yml")
         print(f"  models: {repo_count} listed, default: {default_model}", end="")

@@ -619,8 +619,11 @@ SHARED_DIR="${HOME}/.dsh/shared"
 SHARED_MODELS="${SHARED_DIR}/models.patch.yml"
 mkdir -p "$SHARED_DIR"
 
-bash "${LAB_DIR}/scripts/update-models-patch.sh"
-green "  ✓ $SHARED_MODELS regenerated from models.yml"
+if bash "${LAB_DIR}/scripts/update-models-patch.sh"; then
+    green "  ✓ $SHARED_MODELS regenerated from models.yml"
+else
+    yellow "  ~ $SHARED_MODELS was not written. Copy the temp file on the host, then restart dsh."
+fi
 
 # The package.json beside the profile carries the lab as linked dependencies —
 # that is how the slice-check and the secrets guard load. A fresh profile needs
