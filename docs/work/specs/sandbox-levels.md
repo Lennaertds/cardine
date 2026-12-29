@@ -74,6 +74,7 @@ A level that mounts more than `~/Documents`, or that turns the cage off, contrad
 
 - 2026-12-29: spec opened. User-facing sandbox levels, still inside the cage; wide mode and `danger-full-access` stay closed.
 
+
 <!-- cardine-review-start -->
 ## Review
 
@@ -82,5 +83,5 @@ A level that mounts more than `~/Documents`, or that turns the cage off, contrad
 - **Blocking:**
 
 ## Findings
-- `README.md` line 1: the README states `cardine` is 1.0.1 and `@lennaertds/cardine-lab` is 0.8.0, but the diff does not show `packages/structure/package.json` or `packages/lab/package.json` being bumped. The version table and the packages table both claim these versions. If the package manifests still say 1.0.0 and 0.7.0, the README is wrong. The diff shows the README change but not the manifest change, so this is a claim the diff does not support.
+- `README.md` (the `cardine`/`@lennaertds/cardine-lab` version table): the README now states `cardine` 1.0.1 and `@lennaertds/cardine-lab` 0.8.0, but the diff does not show `packages/structure/package.json` or `packages/lab/package.json` being bumped. The README claims these versions; if the manifests still say 1.0.0 and 0.7.0, the README is wrong. The diff shows the README change but not the manifest change, so this is a claim the diff does not support.
 <!-- cardine-review-end -->
