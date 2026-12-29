@@ -3,7 +3,7 @@
 > **Role:** a plan for one work item. Temporary: delete it after the merge; the code and the tests are then the truth.
 
 - **Item:** [BACKLOG.md](../BACKLOG.md) · branch `docs/root-readme`
-- **Status:** in progress
+- **Status:** in progress — open as [#33](https://github.com/Lennaertds/cardine/pull/33)
 - **Type:** docs
 - **Area:** docs
 - **Priority:** P2
