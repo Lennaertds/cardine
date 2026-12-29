@@ -50,3 +50,14 @@ README rewritten. The five thesis steps stay open; the rest of the roadmap sits 
 - 2026-12-29: Next-to-the-thesis list expanded to most open backlog and spec items.
 - 2026-12-29: Quick start no longer reads as if the lab package depends on Node; Node is a host runtime for DSH.
 - 2026-12-29: Next-to-the-thesis list folded into a details block so the five thesis steps stay in view.
+
+<!-- cardine-review-start -->
+## Review
+
+- **PR:** #33
+- **Verdict:** REJECTED
+- **Blocking:**
+
+## Findings
+- `README.md` line 1: the README states `cardine` is 1.0.1 and `@lennaertds/cardine-lab` is 0.8.0, but the diff does not show `packages/structure/package.json` or `packages/lab/package.json` being bumped. The version table and the packages table both claim these versions. If the package manifests still say 1.0.0 and 0.7.0, the README is wrong. The diff shows the README change but not the manifest change, so this is a claim the diff does not support.
+<!-- cardine-review-end -->
