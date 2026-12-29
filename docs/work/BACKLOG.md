@@ -49,7 +49,9 @@ Priority: the **bachelorproef** (four search layers I0–I3, tokens per solved t
 | — | [check-closes-stdin](specs/check-closes-stdin.md) | packages | Turn-end `make check` closes stdin so a gate that reads `-` cannot hang the turn for 120s. P1. |
 | — | [models-yml](specs/models-yml.md) | packages | One model list in `packages/lab/models.yml`. `make lab-models` regenerates the shared patch. P2. |
 | — | [keep-review-runs](specs/keep-review-runs.md) | docs | Commit the review runs left untracked, and let the reviewer read a diff that contains terminal escapes. P3. |
-| — | [coding-score](specs/coding-score.md) | packages | Show the Artificial Analysis Coding Agent Index next to speed and price in `which-model`. P2. |
+| — | [root-readme](specs/root-readme.md) | docs | Rewrite the root README for two audiences. P2. |
+| — | [pin-updates](specs/pin-updates.md) | packages | One pin for DSH and Zed, a bump path for a new lab release, and a user-local model list. P2. |
+| — | [sandbox-levels](specs/sandbox-levels.md) | packages | User can switch named sandbox levels; every level stays inside cardine-bwrap. P2. |
 
 ## Later
 

@@ -1,51 +1,82 @@
 # Cardine
 
-## Why Cardine
+Cardine is a local-first hinge between a developer and an AI coding agent: one fixed project tree, a sandboxed workstation and a measurement plan for how agents find their way through a repository.
 
-*Cardine* is the Latin *cardo*: the hinge a structure turns on. The goal is to replace ad-hoc vibe coding with a deterministic, local-first engineering workflow. The human and the agent share one hinge, and every session starts from the same place.
+## Why I started this
 
-1. **Shared structure (`cardine`).** Humans and agents both waste tokens and make mistakes when every project invents its own layout. One predictable tree and documentation standard removes that guesswork from the first turn. Docs, data, decisions and logs have a fixed place. The package lays that tree down and leaves files that are already there untouched.
-2. **Controlled local execution (`@lennaertds/cardine-lab`).** The agent runs locally on open tooling: upstream Zed, DeepSeek Harness, and models on your own API key. The shell sits in a strict bubblewrap sandbox. Search goes through a fast local lexical index. A verification gate runs `make check` before a turn is allowed to close.
+Ad-hoc vibe coding treats every chat as a fresh start. The agent has no stable map of the repo, so it rereads files, fills the context window and spends tokens rediscovering what a previous session already knew. Two runs of the same task are hard to compare. An agent with an unconstrained shell can also reach files and secrets it should never see.
 
-Neither package forks the editor or the agent loop.
+I started Cardine to replace that with a workflow a person and an agent can both repeat.
+
+## Why the name
+
+*Cardine* is the Latin ablative of *cardo*: the hinge a gate, a city, or a structure turns on. Here the hinge is the shared starting point between the human and the agent. The editor and the model can change. The structure they meet should not.
+
+## Goal and approach
+
+The goal is a deterministic project layout with lower token overhead and local-first tooling another machine can reproduce. The approach is three pieces:
+
+1. A scaffolder that lays down the same tree in every project.
+2. A workstation that runs the agent locally, with the shell inside a bubblewrap sandbox and the model on your own API key.
+3. A bachelor's-thesis measurement plan that compares retrieval layers and records cost per solved task.
+
+The structure package works with any editor. The measured lab path is Arch Linux with Zed and DeepSeek Harness. Neither package forks the editor or the agent loop.
 
 ---
 
-## Architecture
+## Technical Architecture & Deep Dive
 
-Two packages, one source tree. `kit/` is the standard. `sync_kit.sh` keeps `packages/structure/kit/` identical, and that copy is what `cardine` ships. `packages/lab/` installs the workstation and draws the boundary around it. Zed and DeepSeek Harness stay upstream.
+Two npm packages share one source tree. `kit/` is the standard. `packages/structure/sync_kit.sh` keeps `packages/structure/kit/` identical and that copy is what `cardine` ships. `packages/lab/` installs the workstation and draws the boundary around it. Zed and DeepSeek Harness stay upstream.
+
+This repository has no application database and no HTTP API. Postgres 17 and an LGTM compose file are kit modules a generated project can opt into. The runtime of that project is chosen later ([ADR 0001](docs/decisions/0001-runtime-stack-deliberately-deferred-until-an-explicit-pi-or-ts-choice.md)).
+
+### Architecture overview
 
 ```mermaid
-flowchart LR
-  subgraph standard [cardine]
-    kit["kit/"]
-    sync["sync_kit.sh"]
-    dist["packages/structure/kit/"]
-    cli["cardine dir"]
-    kit --> sync --> dist --> cli
-  end
+flowchart TB
+  human[Developer]
+  zed[Zed Agent Panel]
+  dsh["dsh --profile cardine"]
+  kit["cardine / kit"]
+  jarvis[Jarvis MCP]
+  cage[cardine-bwrap]
+  gate[cardine-slice-check]
+  meas[measurement protocol]
 
-  subgraph lab [cardine-lab]
-    zed["Zed Agent Panel"]
-    dsh["dsh profile cardine"]
-    cage["cardine-bwrap"]
-    idx["Jarvis MCP"]
-    gate["cardine-slice-check"]
-    zed -->|"ACP"| dsh
-    dsh -->|"shell"| cage
-    dsh -->|"MCP"| idx
-    dsh -->|"turn-stopping"| gate
-    gate -->|"make check"| cage
-  end
+  human --> zed
+  human --> kit
+  zed -->|ACP| dsh
+  dsh -->|MCP search| jarvis
+  dsh -->|shell| cage
+  dsh -->|turn-stopping| gate
+  gate -->|make check| cage
+  dsh -.->|planned eval runs| meas
 ```
 
-Zed is the panel. The loop is DeepSeek Harness, pinned as `@deepseek-ai/dsh@0.2.2-rc.1`, one ACP profile named `cardine`, rooted at `~/Documents`. Jarvis is a separate MCP process. The shell runs in its own user namespace. DSH filesystem tools run in the host process, so the cage is not their boundary. Profile `cardine` therefore does not load `cardine-secrets-guard`. The read boundary on that profile is the cage masks. This repository has no application database and no HTTP API. Postgres 17 and an LGTM compose file are kit modules a generated project can opt into. The runtime of that project is chosen later ([ADR 0001](docs/decisions/0001-runtime-stack-deliberately-deferred-until-an-explicit-pi-or-ts-choice.md)).
+Zed is the panel. The loop is DeepSeek Harness, pinned as `@deepseek-ai/dsh@0.2.2-rc.1`, one ACP profile named `cardine`, rooted at `~/Documents`. Jarvis is a separate MCP process. The shell runs in its own user namespace. DSH filesystem tools run in the host process, so the cage is not their boundary. Profile `cardine` does not load `cardine-secrets-guard`; that plugin's allowlist refuses paths outside the session cwd. The read boundary on that profile is the cage masks. Details: [docs/architecture/agent-environment.md](docs/architecture/agent-environment.md), [docs/architecture/dsh-sandbox.md](docs/architecture/dsh-sandbox.md).
 
----
+The token logger and the eval run-loop are specified and not built. The diagram's dashed edge is that gap.
 
-## Engineering
+### Packages and components
 
-**Scaffold.** `kit/new-project.sh` never overwrites. A second run is a no-op. `--dry-run` prints the plan. `{{PROJECT}}` and `{{DATE}}` are filled in. An `<!-- als: … -->` block stays only for the layer that was selected. A bare word that is not a directory is refused, so `cardine index` cannot create a folder named `index`.
+| Path | What it does |
+|------|----------------|
+| `kit/` | Source of the project standard: `kern`, `solo`, `team`, `logging`, modules, stacks, profiles |
+| `standard/` | The agreements: tree, Makefile, data, git, naming |
+| `sjablonen/` | Per kit file: when to use it, how to fill it in, a quick test |
+| `packages/structure/` | npm package `cardine` 1.0.1: CLI, docs, distribution copy of `kit/` |
+| `packages/lab/` | npm package `@lennaertds/cardine-lab` 0.8.0: installer, cage, plugins, checks, model list |
+| `bron/` | Principles `P1`–`P28` and sources `§n` (Dutch; not shipped) |
+| `docs/` | Product, architecture, ADRs, how-tos, work logs and specs |
+| `measurement/` | Repeatable evaluation tasks and the thesis protocol |
+| `scripts/` | test-kit, bootstrap, digest pipeline |
+| `new-project/`, `existing-project/` | Steps to lay the tree down on an empty or existing repo |
+| `Makefile` | Every command; `make` lists them |
+| `AGENTS.md` | Instructions for an agent working in this repository |
+
+`bron/pdfs/` is outside git. See [bron/pdfs/README.md](bron/pdfs/README.md).
+
+**Scaffold.** `kit/new-project.sh` never overwrites. A second run is a no-op. `--dry-run` prints the plan. `{{PROJECT}}` and `{{DATE}}` are filled in. A bare word that is not a directory is refused, so `cardine index` cannot create a folder named `index`.
 
 | Layer | When |
 |-------|------|
@@ -54,111 +85,92 @@ Zed is the panel. The loop is DeepSeek Harness, pinned as `@deepseek-ai/dsh@0.2.
 | `logging/` | Always |
 | `modules/`, `stacks/`, `profiles/` | Opt-in. Profiles: `app`, `research`, `studie`, `schoolwerk` |
 
-Omitting `--profile` installs kern, solo and logging only. Explicit `--modules` and `--stacks` win over the profile. Stack templates, each with an `app.mk`: Next, Nest, Python, SQL, Rust (napi and PyO3 with `--starter`), C (N-API and ctypes). `make check-full` runs those native bindings with `NATIVE_STRICT=1` when the app exists.
+Omitting `--profile` installs kern, solo and logging only. Explicit `--modules` and `--stacks` win over the profile.
 
-- `sync_kit.sh` rsyncs `kit/` to the distribution copy. `--check` diffs and does not write. `make test-kit` assembles projects under `tmp/test-kit/`. `make trio s=<topic>` prints `standard/`, `sjablonen/` and the matching `kit/` files together.
-- `bron/` holds principles `P1`–`P28` and sources `§n`. A digest pulls RSS and Atom into `bron/weken/` on systemd user timers. Notes there reach `kit/` only through [bron/fundament/brug.md](bron/fundament/brug.md).
+### Retrieval and benchmark methodology
 
-**Cage.** `cardine-bwrap` is the shell boundary ([ADR 0007](docs/decisions/0007-tool-approval-is-a-workspace-allowlist-and-the-shell-runs-under-bwrap.md)). `make sandbox-check` proves it.
+The lab path today searches through Jarvis as MCP ([ADR 0006](docs/decisions/0006-the-agent-searches-via-jarvis-as-mcp-zed-search-and-lsp-stay-with-the-editor.md)). `make index` runs `jarvis index <repo> --no-semantic`: a lexical Zoekt index, per repository. The thesis design compares four search layers behind one tool shape (path, line, fragment, hit cap). Those four backends are not yet switchable in code.
+
+| Layer | Retrieval | Status in this tree |
+|-------|-----------|---------------------|
+| I0 | No search tool | Defined in [measurement/2-condities.md](measurement/2-condities.md); not a runnable condition yet |
+| I1 | Live `rg` | Same |
+| I2 | Zoekt trigram via Jarvis | The lab install path; I2 as an isolated eval backend is not wired |
+| I3 | On-demand vector embeddings | Library still open |
+
+A second axis ablates structure and docs: C0 (no agent context) through C6 (no docs). Method: [measurement/INDEX.md](measurement/INDEX.md).
+
+**What is logged today.** `measurement/kit/results.csv` has an English header and no rows. `measurement/kit/tasks.yaml` still mixes English and Dutch keys. `eval/apply-condition.sh` and `eval/score.sh` do not exist. The token logger ([spec](docs/work/specs/tokenlogger.md)) is meant to append JSONL to `data/runtime/tokens/` on every LLM call; that hook is not in the tree. Cache-hit logging is a later backlog item. No thesis runs have been recorded here, so this README reports no pass rates, token totals or cache figures.
+
+**Planned run design** (from the protocol, not from results): 2 repos × 6 tasks × 4 search layers × 3 repetitions, with a pragmatic cut that also measures the C-axis, totalling 144 runs. One fixed model, own API key. A failed run stays in the cost per solved task. Full factorial would be 288 runs. See [measurement/2-condities.md](measurement/2-condities.md) and [measurement/3-protocol.md](measurement/3-protocol.md).
+
+### Sandboxing and reproducibility
+
+`cardine-bwrap` is the shell boundary ([ADR 0007](docs/decisions/0007-tool-approval-is-a-workspace-allowlist-and-the-shell-runs-under-bwrap.md)). `make sandbox-check` proves it.
 
 - `/usr` is read-only. The workspace is a read-write bind, so a write hits the host immediately. `/tmp` is a host directory mode `700`. `/etc` is a fresh tmpfs plus hosts, resolv, CA and nss.
-- `~/.dsh/profiles` is read-only and nested, so `~/.dsh/.env` stays outside. `.env`, keys and `gh/hosts.yml` are covered with an empty read-only file. The host inode stays.
+- `~/.dsh/profiles` is read-only and nested, so `~/.dsh/.env` stays outside the agent's reach as a readable secret. Inside the cage that file is an empty read-only mask. `.env` and key files in the workspace are covered the same way. The host inode stays.
 - `.venv` and `node_modules` are not masked. pip unlinks and reopens. A mask mount would catch that write and break the tree.
-- The network namespace stays shared, so npm and pip can fetch. `~/.ssh` is read-write, `~/.gitconfig` read-only.
+- The network namespace stays shared, so npm and pip can fetch. `~/.ssh` and `~/.gitconfig` are read-only. Commit signing and push use a forwarded host `ssh-agent` socket that holds a key.
 - The profiles are `cardine` and `cardine-reviewer` ([ADR 0021](docs/decisions/0021-the-only-profiles-are-cardine-and-cardine-reviewer.md)). `CARDINE_BWRAP_WIDE` is refused.
 - If bwrap or a mount fails, the script exits non-zero. There is no fallback onto the host shell.
 
-**How work lands.** A question is an answer. A change of behavior starts as a spec in `docs/work/specs/` with a type, an area, and a priority, and no code is edited before that file exists. One finished spec is one branch and one pull request. An independent reviewer merges, or writes the findings back onto the spec. The remote branch is deleted when the pull request merges. The scale and the loop: [docs/how-to/work.md](docs/how-to/work.md). The rules an agent follows: [AGENTS.md](AGENTS.md).
+`install-lab.sh` is idempotent: it installs what is missing (`bubblewrap`, Zed, Node ≥ 24.9, `uv`), then `uv tool install --python 3.13 jarvis-mcp`, then the pinned DSH build, then one Zed agent entry. `cardine-lab move` re-points the profile after a rename. `cardine-lab doctor` and `which-model` time the toolchain and rank the configured models. The model list lives in [`packages/lab/models.yml`](packages/lab/models.yml); the default id is `deepseek-ai/DeepSeek-V4.1-Flash-1214`.
 
-**Gates and index.**
+`cardine-slice-check` listens for `agent/turn-stopping`, finds the nearest `Makefile` and runs `make check`. A red check steers the agent at most twice. No Makefile means no gate.
 
-- `cardine-secrets-guard` can only deny. It resolves paths with `realpath` and a walk to the nearest existing ancestor, so `..` and symlinks do not slip past a string match. `.env` (except `*.example`), private keys, `.pem`, `.p12` and `.pfx` are refused even inside the workspace. On profile `cardine` the plugin is not registered. `make secrets-check` still runs the unit tests and treats that absence as expected.
-- `cardine-slice-check` listens for `agent/turn-stopping`, finds the nearest `Makefile`, and runs `make check`. A red check steers the agent at most twice. No Makefile means no gate. It does not fall back to this repository.
-- In this repo `make check` is the language guard (English outside `bron/`, [ADR 0018](docs/decisions/0018-english-is-the-only-project-language.md)), dead links, and the sandbox matrix. `make finish` appends the day's log only after that check is green. Kit-layer links are excluded until `make test-kit` assembles a project.
-- `make index` runs `jarvis index <repo> --no-semantic`: lexical, per repository. `jarvis-check` flags a dead lock in `~/.jarvis/` and whether this repo is indexed.
-- `install-lab.sh` is idempotent: one `pacman` call for what is missing (`bubblewrap`, Zed, Node ≥ 24.9, `uv`), then `uv tool install --python 3.13 jarvis-mcp`, then the pinned DSH build, then one Zed agent entry. `cardine-lab move` re-points the profile after a rename. `cardine-lab doctor` and `which-model` time the toolchain and rank the configured models.
+A change of behaviour starts as a spec in `docs/work/specs/`. One finished spec is one branch and one pull request. An independent reviewer merges or writes the findings back onto the spec. The loop: [docs/how-to/work.md](docs/how-to/work.md).
 
----
+### Goals
 
-## Roadmap & Research
+The current priority is the bachelor's thesis: cost per solved task across four search layers (I0–I3). Preparation has to exist before the first measurement run. The full open list is [docs/work/BACKLOG.md](docs/work/BACKLOG.md).
 
-Both lines below are designed and unbuilt. The logger has a spec and no branch. The context layout is still [bron/inbox.md](bron/inbox.md). It enters `kit/` only through the bridge.
+**Bachelor thesis**
 
-### Empirical retrieval and token benchmarking
+1. [Token logger](docs/work/specs/tokenlogger.md) — per-turn and per-session token counts in `data/runtime/tokens/`. Nothing else that measures cost can start without it.
+2. A healthy Jarvis install — `make install-lab`, `make index`, `make env-status`. The I2 trigram backend needs it.
+3. Four search backends behind one tool output — I0 none, I1 live `rg`, I2 Zoekt via Jarvis, I3 on-demand embeddings (library still open).
+4. Eval run-loop — `eval/apply-condition.sh` and `eval/score.sh`, which the protocol already names and the tree does not yet contain.
+5. Cache-hit logging, JSONL-to-CSV analysis, and a relevant-file score, then the planned 144 runs.
 
-The bachelor's thesis measures **cost per solved task** across two independent ablation axes: structure/docs (C0–C6) and search layer (I0–I3). See [measurement/INDEX.md](measurement/INDEX.md) for the full method.
+<details>
+<summary>Next to the thesis (full roadmap)</summary>
 
-**Token logger:** a DSH hook appends JSONL to `data/runtime/tokens/` on every LLM call: timestamp, model, input/output tokens, computed cost. One file per session.
-Spec: [docs/work/specs/tokenlogger.md](docs/work/specs/tokenlogger.md).
+Lab and harness
 
-**Search layers (I-axis)** — one tool shape (path, line, fragment ≤ 80 chars, max 20 hits), compared on tokens and pass rate:
+- [Lab and structure test round](docs/work/specs/lab-and-structure-test-round.md) — install and fix `cardine` and `@lennaertds/cardine-lab` on a clean machine before adding features.
+- [Pin updates](docs/work/specs/pin-updates.md) — one place to bump DeepSeek Harness and Zed, ship a new lab package, and let a user add a model without waiting for that release.
+- [Sandbox levels](docs/work/specs/sandbox-levels.md) — the user switches named cage levels; every level still runs the shell inside `cardine-bwrap`.
+- [Agent work loop](docs/work/specs/agent-work.md) — spec before code, one pull request per finished branch, rejection written back on the spec.
+- [Agent view](docs/work/specs/agent-view.md) — agents see other running agents, so one does not start `make check` while another is still changing code.
+- A new Zed thread sees `mcp__jarvis__searchCode`. The mount is in place; a thread from before the insert is not.
+- [Lab on macOS](docs/work/specs/lab-macos.md) and [lab on other Linux](docs/work/specs/lab-other-linux.md) — behind the thesis.
+- [ICM architect](docs/work/specs/icm-architect.md) — check and integrate the stage-contract layout.
+- [Package READMEs](docs/work/specs/fix-readmes.md) — bring the package READMEs in line with the tree.
 
-| Layer | Retrieval | Latency | Best for |
-|-------|-----------|---------|----------|
-| I0 | No search tool | — | Baseline: proves search helps at all |
-| I1 | Live `rg` | ≤100ms (small repo) | Exact term known, no index needed |
-| I2 | Zoekt trigram via Jarvis (`mcp__jarvis__searchCode`) | 10–50ms | Fastest: indexed, fuzzy, ranked |
-| I3 | On-demand vector embeddings (library TBD) | 200–500ms | Conceptual queries, no term overlap |
+MCP
 
-**Structure/docs ablations (C-axis):** [measurement/2-condities.md](measurement/2-condities.md) defines C0 (no context) through C6 (no docs).
+- [MCP roadmap](bron/fundament/agents/mcp-roadmap.md) — learning path and the later product pieces.
+- [MCP server for structure and docs](docs/work/specs/mcp-server-structuur-en-docs.md) — the agent fetches the rule that applies, without walking the tree.
+- [MCP server for external systems](docs/work/specs/mcp-server-extern.md) — which outside servers are useful, and which to write.
+- [MCP server for measurement](docs/work/specs/mcp-server-measurement.md) — token use, run progress, and check status, after the token logger exists.
+- [MCP server kit template](docs/work/specs/mcp-server-kit-sjabloon.md) — a reusable server example in the kit, with `--with-mcp`.
+- [cardine-mcp-gateway](docs/work/specs/cardine-mcp-gateway.md) — one proxy in front of several MCP servers, with routing, auth, audit, and rate limiting.
+- [cardine-mcp-security-scanner](docs/work/specs/cardine-mcp-security-scanner.md) — tool poisoning, prompt injection, fuzzing, permission audit.
+- [cardine-mcp-monitor](docs/work/specs/cardine-mcp-monitor.md) — latency, token cost, errors, and usage per tool or server.
+- [@cardine/mcp-provider SDK](docs/work/specs/cardine-mcp-provider-sdk.md) — TypeScript SDK with OAuth, sampling, rate limiting, and audit.
+- [MCP enterprise template](docs/work/specs/cardine-mcp-enterprise-template.md) — kit template for production server, gateway, and security scan.
 
-**Run design:** 2 repos × 6 tasks × 4 C-conditions × 1 I-condition (pragmatic cut: fix I to I2 for C-axis) + 6 tasks × 4 I-conditions × 1 C-condition (fix C to C1 for I-axis) × 3 repetitions = **144 runs**. Full factorial would be 288 runs. One fixed model (DeepSeek V4 Flash), own API key. A failed run stays in the cost.
+Later research and product
 
-**Status:** measurement protocol in place. `eval/apply-condition.sh` and `eval/score.sh` do not exist yet (backlog item 5). `measurement/kit/results.csv` header normalised to English but empty. Search layers defined in [measurement/2-condities.md](measurement/2-condities.md) (updated 2026-12-08).
+- Vector search library for I3, then observability after the token logger. Cloud deploy stays a separate project.
+- A5 harness × model matrix, after the thesis keeps one model fixed.
 
-### Context-budgeted architecture
+</details>
 
-The same tree should serve a human and an agent, with a cap on what one turn loads. The 2026-11-29 note in the inbox, read off [icm-architect](https://github.com/RinDig/icm-architect), specifies stage contracts of about 200–500 tokens each, linked, with a Mermaid flow, in place of a monolithic pipeline document of 1000+ lines. A personality per layer (frontend, backend, data, infra) goes in the first prompt, so the agent opens the right files before it searches. Hard rules differ per profile. An `app` profile and a `research` profile do not share a never-touch list. Each stage ends at a person.
+### Quick start
 
-The four profiles `app`, `research`, `studie` and `schoolwerk` are already in `kit/profiles/`. The stage contracts, personalities and per-profile rule split have no spec and no kit file yet.
-
----
-
-## Tech stack
-
-Versions below are the ones this repository pins. Zed, DeepSeek Harness, Jarvis and bubblewrap are installed by the lab script. They are not npm dependencies.
-
-| Group | What is in the tree |
-|-------|---------------------|
-| Languages | Bash (scaffolder, cage, checks, installers). JavaScript, Node ESM (`cardine-secrets-guard`, `cardine-slice-check`, npm prefix check). Python (digest, `cardine-which-model-render.py`). GNU Make |
-| Packages | `cardine` 1.0.0 and `@lennaertds/cardine-lab` 0.7.0, both MIT, public npm. Root `package.json` (`cardine-workspace` 0.4.1) is private and only forwards `make` |
-| Agent loop | `@deepseek-ai/dsh@0.2.2-rc.1`, ACP profile `cardine`, Zed as the panel. No fork |
-| Index | `jarvis-mcp` via `uv tool install --python 3.13`, MCP, `--no-semantic` |
-| Sandbox | bubblewrap, user namespace, shared network. Proof: `packages/lab/scripts/check-bwrap-*.sh`, `check-sandbox.sh` |
-| Kit payloads | Templates copied into other projects: Next, Nest, Python, SQL, Rust (Cargo, napi, PyO3), C (N-API, ctypes), `postgres:17`, LGTM (Alloy v1.5.1, Prometheus v2.55.1, Loki 3.2.1, Tempo 2.6.1, Grafana 11.3.1) |
-| Tooling | rsync (`sync_kit.sh`), systemd user timers for the digest. Strix, dependency audit, tech radar and perf checks are opt-in `make` targets, outside `make check` |
-
----
-
-## Project structure
-
-```
-cardine/
-├── kit/                  source of the standard: kern, solo, team, logging, modules, stacks, profiles
-├── standard/             the agreements (tree, Makefile, data, git, naming)
-├── sjablonen/            per kit file: when to use it, how to fill it in, a quick test
-├── packages/
-│   ├── structure/        npm package `cardine` (bin, docs, distribution copy of kit/)
-│   └── lab/              npm package `@lennaertds/cardine-lab` (installer, cage, plugins, checks)
-├── bron/                 principles, numbered sources, weekly digest, inbox (Dutch; not shipped)
-├── docs/                 product, architecture, ADRs, how-tos, work logs and specs
-├── scripts/              test-kit, bootstrap, digest pipeline
-├── new-project/          steps from an empty directory to a working project
-├── existing-project/     steps to lay the same tree over a repository that already has files
-├── measurement/          repeatable evaluation tasks; only measurement/kit/ is copied into a project
-├── data/                 five fixed layers (raw, interim, processed, external, reference)
-├── apps/                 empty until a stack is generated; each app adds an app.mk
-├── Makefile              every command; `make` lists them
-└── AGENTS.md             instructions for an agent working in this repository
-```
-
-`bron/pdfs/` is outside git. See [bron/pdfs/README.md](bron/pdfs/README.md).
-
----
-
-## Setup
-
-Node ≥ 24.9 for the lab installer. The structure package is bash plus the kit. On Arch, point npm at a prefix you can write before a global install:
+`cardine` and `@lennaertds/cardine-lab` ship with zero npm dependencies. npm is only the install channel. The structure package is bash plus the kit. The lab path needs Node ≥ 24.9 on the machine because DeepSeek Harness and the lab plugins (`cardine-slice-check`, `cardine-secrets-guard`) run on Node; `install-lab.sh` installs it when it is missing. On Arch, point npm at a prefix you can write before a global install:
 
 ```bash
 npm config set prefix ~/.local
@@ -174,7 +186,7 @@ cardine ./my-project --profile app --modules research,agent --dry-run
 cardine ./exercises --profile schoolwerk
 ```
 
-From a clone, the same scaffolder is `make new DIR=~/code/demo ARGS="--profile app"`.
+From a clone, the same scaffolder is `make new DIR=~/code/demo ARGS="--profile app"`. Use `./name` or a path: a bare word that is not an existing directory is refused.
 
 **Workstation** (Arch Linux):
 
@@ -185,6 +197,8 @@ cardine-lab status           # --json | --verbose | --fix
 cardine-lab doctor           # binaries, sandbox, model reachability, timings
 cardine-lab which-model
 ```
+
+Put the API key in `~/.dsh/.env` yourself. The installer creates the file and does not overwrite an existing key. How-to: [docs/how-to/zed-dsh.md](docs/how-to/zed-dsh.md).
 
 **This repository:**
 
@@ -200,7 +214,7 @@ make finish m="why · files · test · rest · item"
 
 | Package | Version | Changelog | Git tag |
 |---------|---------|-----------|---------|
-| `cardine` | 1.0.0 | [packages/structure/CHANGELOG.md](packages/structure/CHANGELOG.md) | `v1.0.0` |
-| `@lennaertds/cardine-lab` | 0.7.0 | [packages/lab/CHANGELOG.md](packages/lab/CHANGELOG.md) | `lab-v0.7.0` |
+| `cardine` | 1.0.1 | [packages/structure/CHANGELOG.md](packages/structure/CHANGELOG.md) | `v1.0.1` |
+| `@lennaertds/cardine-lab` | 0.8.0 | [packages/lab/CHANGELOG.md](packages/lab/CHANGELOG.md) | `lab-v0.8.0` |
 
-Scheme: [docs/packages/VERSIONING.md](docs/packages/VERSIONING.md). Docs map: [docs/INDEX.md](docs/INDEX.md). Agent instructions: [AGENTS.md](AGENTS.md).
+Scheme: [docs/packages/VERSIONING.md](docs/packages/VERSIONING.md). Docs map: [docs/INDEX.md](docs/INDEX.md). Agent instructions: [AGENTS.md](AGENTS.md). License: [MIT](LICENSE).
