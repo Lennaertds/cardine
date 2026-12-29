@@ -64,8 +64,8 @@ The token logger and the eval run-loop are specified and not built. The diagram'
 | `kit/` | Source of the project standard: `kern`, `solo`, `team`, `logging`, modules, stacks, profiles |
 | `standard/` | The agreements: tree, Makefile, data, git, naming |
 | `sjablonen/` | Per kit file: when to use it, how to fill it in, a quick test |
-| `packages/structure/` | npm package `cardine` 1.0.1: CLI, docs, distribution copy of `kit/` |
-| `packages/lab/` | npm package `@lennaertds/cardine-lab` 0.8.0: installer, cage, plugins, checks, model list |
+| `packages/structure/` | npm package `cardine` ([package.json](packages/structure/package.json) 1.0.1): CLI, docs, distribution copy of `kit/` |
+| `packages/lab/` | npm package `@lennaertds/cardine-lab` ([package.json](packages/lab/package.json) 0.8.0): installer, cage, plugins, checks, model list |
 | `bron/` | Principles `P1`–`P28` and sources `§n` (Dutch; not shipped) |
 | `docs/` | Product, architecture, ADRs, how-tos, work logs and specs |
 | `measurement/` | Repeatable evaluation tasks and the thesis protocol |
@@ -212,9 +212,11 @@ make finish m="why · files · test · rest · item"
 
 `make help` lists the rest, including `sandbox-check`, `env-status`, `trio`, `next-ids` and the opt-in scan targets.
 
-| Package | Version | Changelog | Git tag |
-|---------|---------|-----------|---------|
-| `cardine` | 1.0.1 | [packages/structure/CHANGELOG.md](packages/structure/CHANGELOG.md) | `v1.0.1` |
-| `@lennaertds/cardine-lab` | 0.8.0 | [packages/lab/CHANGELOG.md](packages/lab/CHANGELOG.md) | `lab-v0.8.0` |
+Versions below are the ones already in the package manifests on `main`. This README was behind those files.
+
+| Package | Version | Manifest | Changelog | Git tag |
+|---------|---------|----------|-----------|---------|
+| `cardine` | 1.0.1 | [packages/structure/package.json](packages/structure/package.json) | [packages/structure/CHANGELOG.md](packages/structure/CHANGELOG.md) | `v1.0.1` |
+| `@lennaertds/cardine-lab` | 0.8.0 | [packages/lab/package.json](packages/lab/package.json) | [packages/lab/CHANGELOG.md](packages/lab/CHANGELOG.md) | `lab-v0.8.0` |
 
 Scheme: [docs/packages/VERSIONING.md](docs/packages/VERSIONING.md). Docs map: [docs/INDEX.md](docs/INDEX.md). Agent instructions: [AGENTS.md](AGENTS.md). License: [MIT](LICENSE).

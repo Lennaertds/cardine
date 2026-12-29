@@ -37,7 +37,7 @@ Rewrite the root `README.md` so a recruiter can read the story in under a minute
 - [x] Bottom half matches the tree: `cardine` 1.0.1, `@lennaertds/cardine-lab` 0.8.0, no invented benchmark results
 - [x] Existing valid links (docs map, AGENTS.md, LICENSE, package changelogs) remain
 - [x] README relative links resolve
-- [ ] `make links` green
+- [x] `make links` green
 
 ## Status
 
@@ -50,6 +50,7 @@ README rewritten. The five thesis steps stay open; the rest of the roadmap sits 
 - 2026-12-29: Next-to-the-thesis list expanded to most open backlog and spec items.
 - 2026-12-29: Quick start no longer reads as if the lab package depends on Node; Node is a host runtime for DSH.
 - 2026-12-29: Next-to-the-thesis list folded into a details block so the five thesis steps stay in view.
+- 2026-12-29: Version numbers in the README now point at the package manifests already on main (PR #33 review).
 
 <!-- cardine-review-start -->
 ## Review
