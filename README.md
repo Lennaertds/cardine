@@ -220,3 +220,7 @@ Versions below are the ones already in the package manifests on `main`. This REA
 | `@lennaertds/cardine-lab` | 0.8.0 | [packages/lab/package.json](packages/lab/package.json) | [packages/lab/CHANGELOG.md](packages/lab/CHANGELOG.md) | `lab-v0.8.0` |
 
 Scheme: [docs/packages/VERSIONING.md](docs/packages/VERSIONING.md). Docs map: [docs/INDEX.md](docs/INDEX.md). Agent instructions: [AGENTS.md](AGENTS.md). License: [MIT](LICENSE).
+
+Lennaert De Schepper
+
+https://www.linkedin.com/in/lennaert-de-schepper-b40649334/
