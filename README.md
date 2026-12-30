@@ -145,7 +145,7 @@ Lab and harness
 - [Agent view](docs/work/specs/agent-view.md) — agents see other running agents, so one does not start `make check` while another is still changing code.
 - A new Zed thread sees `mcp__jarvis__searchCode`. The mount is in place; a thread from before the insert is not.
 - [Lab on macOS](docs/work/specs/lab-macos.md) and [lab on other Linux](docs/work/specs/lab-other-linux.md) — behind the thesis.
-- [ICM architect](docs/work/specs/icm-architect.md) — check and integrate the stage-contract layout.
+- [ICM architect](docs/work/specs/icm-architect.md) — parked: study is done; remaining kit work waits for the bachelorproef and an explicit yes.
 - [Package READMEs](docs/work/specs/fix-readmes.md) — bring the package READMEs in line with the tree.
 
 MCP

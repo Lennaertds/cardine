@@ -90,3 +90,4 @@ Priority: the **bachelorproef** (four search layers I0–I3, tokens per solved t
 | Productisation: portfolio + free release (OS or closed) | product | Lab quality "genuinely good" + an explicit choice |
 | Prod hosting / multi-user auth | architecture | A productisation ADR |
 | Repo spine (`.agent/`) | product | A coupling that does solve the chat's path binding |
+| [icm-architect](specs/icm-architect.md) | kit | Bachelorproef, then an explicit yes before a kit change. Study is in `bron/icm-brug.md`; stage contracts and the other bridge candidates are not in the kit |
